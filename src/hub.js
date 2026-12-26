@@ -111,6 +111,7 @@ async function serve() {
       }, () => { stderr('mcp-carpool: server message over the size limit\n'); finish(1); });
       // 'close' waits for the last output; a grandchild holding the pipe must not delay it forever.
       child.on('close', finish);
+      child.on('close', () => resume(child.stdin)); // lets paused clients go
       child.on('exit', (code) => setTimeout(finish, 1000, code).unref());
       return {
         send(msg) {
@@ -123,7 +124,6 @@ async function serve() {
             }, stallMs));
             for (const socket of clients.values()) socket.pause();
             child.stdin.once('drain', () => resume(child.stdin));
-            child.once('close', () => resume(child.stdin));
           }
         },
         close() {

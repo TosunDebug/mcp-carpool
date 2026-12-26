@@ -85,7 +85,7 @@ export async function run(argv) {
     link.onLine((line) => {
       const body = line.slice(1);
       if (line[0] === 'o') {
-        if (!process.stdout.write(`${body}\n`)) {
+        if (!process.stdout.write(`${body}\n`) && !socket.isPaused()) { // one wait per pause
           socket.pause();
           process.stdout.once('drain', () => socket.resume());
         }
@@ -109,7 +109,7 @@ export async function run(argv) {
         if (m.method === 'notifications/cancelled') pending.delete(JSON.stringify(m.params?.requestId));
         else if (m.method && m.id !== undefined && m.method !== 'subscriptions/listen') pending.add(JSON.stringify(m.id));
       });
-      if (!socket.write(`${line}\n`)) {
+      if (!socket.write(`${line}\n`) && !process.stdin.isPaused()) {
         process.stdin.pause();
         socket.once('drain', () => process.stdin.resume());
       }

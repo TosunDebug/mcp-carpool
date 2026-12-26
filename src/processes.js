@@ -1,5 +1,8 @@
 // Reads the process table (never signals anything) and groups MCP servers running under agent apps.
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { delimiter, isAbsolute, join } from 'node:path';
+import { POWERSHELL } from './proc.js';
 import { identify, looksLikeMcp, carpoolRole, tokenize, baseName } from './servers.js';
 
 const WINDOWS_QUERY = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,PrivatePageCount,@{n='Created';e={if($_.CreationDate){$_.CreationDate.ToUniversalTime().ToString('o')}}} | ConvertTo-Json -Compress";
@@ -27,11 +30,15 @@ export function parsePs(text, now) {
   });
 }
 
+// Never by bare name: an empty or relative PATH entry would run a "ps" from the working folder.
+const ps = () => ['/bin', '/usr/bin', ...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute)]
+  .map((dir) => join(dir, 'ps')).find((file) => existsSync(file)) ?? '/bin/ps';
+
 export function listProcesses(platform) {
   const options = { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] };
   return platform === 'win32'
-    ? parseWindows(execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_QUERY], options))
-    : parsePs(execFileSync('ps', ['-A', '-ww', '-o', 'pid=,ppid=,rss=,etime=,args='], options), Date.now());
+    ? parseWindows(execFileSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_QUERY], options))
+    : parsePs(execFileSync(ps(), ['-A', '-ww', '-o', 'pid=,ppid=,rss=,etime=,args='], options), Date.now());
 }
 
 export function isAgent({ name, command }) {

@@ -4,6 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { delimiter, extname, join, resolve } from 'node:path';
 
 const WIN = process.platform === 'win32';
+export const POWERSHELL = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const META = /([()\][%!^"`<>&|;, *?])/g;
 
 /** PATH lookup with PATHEXT; the current directory is not searched. */
@@ -43,15 +44,15 @@ function launch(command, args, cwd, env) {
   if (!file) throw Object.assign(new Error(`command not found: ${command}`), { code: 'ENOENT' });
   if (!/\.(cmd|bat)$/i.test(file)) return spawn(file, args, options);
   const line = [file.replace(META, '^$1'), ...args.map(cmdArg)].join(' ');
-  return spawn(env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true });
+  // Never by bare name: that would find a cmd.exe planted in the server's folder.
+  return spawn(env.ComSpec || join(env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true });
 }
 
 // [pid, parent pid, creation time in .NET ticks]
 function processTable() {
-  const ps = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = 'Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { "{0} {1} {2}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks } }';
   return new Promise((done) => {
-    execFile(ps, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 30000, maxBuffer: 1e7 },
+    execFile(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 30000, maxBuffer: 1e7 },
       (err, out) => done(err ? [] : out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number))));
   });
 }

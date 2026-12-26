@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { scan, report } from '../src/scan.js';
 import { group, parsePs, parseWindows } from '../src/processes.js';
-import { identify, tokenize } from '../src/servers.js';
+import { identify, tokenize, keepsState } from '../src/servers.js';
 
 const MB = 1024 * 1024;
 const p = (pid, ppid, name, command, memory = 10, started = pid) => ({ pid, ppid, name, command, memory: memory * MB, started });
@@ -74,7 +74,7 @@ test('names never carry secrets or paths', () => {
 test('report: status, estimate and suggestion', () => {
   const data = report([claude, ...chain(10, 1), ...chain(20, 1), p(30, 1, 'uvx.exe', 'uvx blender-mcp', 50), p(31, 1, 'uvx.exe', 'uvx blender-mcp', 50)],
     new Map([['@upstash/context7-mcp', 'ctx'], ['blender-mcp', 'blender']]), 100_000, 'win32');
-  assert.deepEqual(data.servers.map((s) => s.status), ['shareable', 'keeps state']);
+  assert.deepEqual(data.servers.map((s) => s.status), ['not known to keep state', 'keeps state']);
   assert.equal(data.estimatedSavingBytes, (340 - 170 - 40) * MB);
   assert.equal(data.suggestion, 'npx github:TosunDebug/mcp-carpool on ctx');
 });
@@ -125,4 +125,40 @@ test('a renamed row still finds its config entry', () => {
   const data = report([claude, p(2, 1, 'cmd.exe', 'cmd.exe /d /s /c context7-mcp'), p(3, 2, 'node.exe', 'node C:\\c\\node_modules\\@upstash\\context7-mcp\\dist\\index.js')],
     new Map([['context7-mcp', 'ctx']]), 100_000, 'win32');
   assert.deepEqual([data.servers[0].name, data.servers[0].configName], ['@upstash/context7-mcp', 'ctx']);
+});
+
+test('filesystem, shell, terminal, ssh and notebook servers keep state', () => {
+  for (const name of ['@modelcontextprotocol/server-filesystem', 'mcp/filesystem', 'mcp-repl', 'python_repl', 'iterm-terminal', 'shell-mcp', 'mcp-shell-server',
+    'powershell-mcp', 'powershell-docs', 'ssh-mcp', 'sshmcp', 'tmux-mcp', 'jupyter-mcp-server', 'mcp-notebooks', 'Terminal']) assert.equal(keepsState(name), true, name);
+  for (const name of ['replicate-mcp', 'sshd-docs', 'shellcheck-mcp', 'notebooklm-mcp', 'context7-mcp', 'mcp/fetch']) assert.equal(keepsState(name), false, name);
+});
+
+test('the wording promises nothing, and only plain names from user files are suggested', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'carpool-suggest-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const cwd = path.join(home, 'work');
+  fs.mkdirSync(cwd);
+  const entry = { command: 'npx', args: ['-y', '@upstash/context7-mcp'] };
+  const write = (file, name) => fs.writeFileSync(file, JSON.stringify({ mcpServers: name === null ? {} : { [name]: entry } }));
+  const run = async () => {
+    let out = '';
+    const stream = { write: (s) => { out += s; } };
+    await scan([], { stdout: stream, stderr: stream, homedir: home, cwd, env: {}, platform: 'linux', listProcesses: () => [claude, ...chain(10, 1), ...chain(20, 1)] });
+    return out;
+  };
+  write(path.join(cwd, '.mcp.json'), 'shared');
+  let out = await run();
+  assert.match(out, /not known to keep state/);
+  assert.match(out, /Possible saving \(estimate\): \d+ MB, if the servers not known to keep state are shared and their sessions use the same folder\n/);
+  assert.doesNotMatch(out, /shareable|try:/);
+  assert.match(out, /No server to suggest/);
+
+  write(path.join(home, '.claude.json'), 'ctx');
+  out = await run(); // the user file's name wins over the project file's
+  assert.match(out, /If ctx does not keep anything between calls, try: npx github:TosunDebug\/mcp-carpool on ctx\n/);
+
+  for (const name of ['a b', 'x;rm', '$(x)', '-x', 'x\u001b[2J', 'x\n']) {
+    write(path.join(home, '.claude.json'), name);
+    assert.doesNotMatch(await run(), /try:/, JSON.stringify(name));
+  }
 });

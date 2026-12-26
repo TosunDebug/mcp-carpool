@@ -2,16 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// "project" files sit in the working folder and are shared with the team.
 export function locations({ homedir, cwd, env = process.env }) {
   // Both CLIs keep their user file elsewhere when these are set.
   const moved = (name, fallback) => (env[name] ? path.resolve(cwd, env[name]) : fallback);
   const list = [
     ['claude', path.join(moved('CLAUDE_CONFIG_DIR', homedir), '.claude.json'), 'json'],
-    ['claude', path.join(cwd, '.mcp.json'), 'json'],
+    ['claude', path.join(cwd, '.mcp.json'), 'json', true],
     ['cursor', path.join(homedir, '.cursor', 'mcp.json'), 'json'],
-    ['cursor', path.join(cwd, '.cursor', 'mcp.json'), 'json'],
+    ['cursor', path.join(cwd, '.cursor', 'mcp.json'), 'json', true],
     ['codex', path.join(moved('CODEX_HOME', path.join(homedir, '.codex')), 'config.toml'), 'toml'],
-  ].map(([client, file, format]) => ({ client, file, format }));
+  ].map(([client, file, format, project = false]) => ({ client, file, format, project }));
   return list.filter((l, i) => list.findIndex((o) => o.file === l.file) === i && fs.existsSync(l.file));
 }
 
@@ -306,6 +307,13 @@ export function wrap(text, { command, args }, prefix, format) {
   return splice(text, edits);
 }
 
+// Where the comma after an array item is, past line breaks and TOML comments; -1 if there is none.
+function commaAfter(text, from) {
+  const comma = /(?:\s|#[^\n]*\n)*,/y;
+  comma.lastIndex = from;
+  return comma.test(text) ? comma.lastIndex - 1 : -1;
+}
+
 export function unwrap(text, { command, args }, format) {
   const at = args.items.findIndex((i) => i.value === '--') + 1;
   const original = args.items[at];
@@ -318,7 +326,12 @@ export function unwrap(text, { command, args }, format) {
     const from = format === 'json' ? command.end : text.lastIndexOf('\n', args.keyStart) - (text.includes('\r\n') ? 1 : 0);
     edits.push([from, args.end, '']);
   } else {
-    edits.push([args.start + 1, last ? original.end : text.indexOf(',', original.end) + 1, '']);
+    const comma = commaAfter(text, original.end);
+    if (!last) edits.push([args.start + 1, comma + 1, '']);
+    else {
+      edits.push([args.start + 1, original.end, '']);
+      if (comma >= 0) edits.push([comma, comma + 1, '']); // a formatter added it; "[,]" is not valid
+    }
   }
   return splice(text, edits);
 }

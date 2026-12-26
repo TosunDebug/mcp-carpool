@@ -1,14 +1,16 @@
 import os from 'node:os';
 import { locations, readConfig, parseEntries } from './clients.js';
-import { identify, keepsState, carpoolRole } from './servers.js';
+import { identify, keepsState, carpoolRole, SAFE_NAME } from './servers.js';
 import { listProcesses, group } from './processes.js';
 
 const SHIM_BYTES = 20 * 1024 * 1024; // measured private memory of one shim, so savings are not overstated
 
-// Package name -> config entry name, for matching processes and suggesting a command.
+// Package name -> config entry name, for matching processes (all) and suggesting a command (own).
+// "on" leaves project files alone, so only the user's own files are suggested from.
 function configuredServers(io) {
-  const found = new Map();
-  for (const { file, format } of locations(io)) {
+  const all = new Map();
+  const own = new Map();
+  for (const { file, format, project } of locations(io).sort((a, b) => a.project - b.project)) {
     let entries = [];
     try { entries = parseEntries(readConfig(file).text, format); } catch { continue; }
     for (const e of entries) {
@@ -16,23 +18,27 @@ function configuredServers(io) {
       let argv = [e.command.value, ...(e.args?.items.map((i) => i.value) ?? [])];
       if (carpoolRole(argv) === 'shim') argv = argv.slice(argv.indexOf('--') + 1);
       const name = identify(argv);
-      if (name && !found.has(name)) found.set(name, e.name);
+      if (!name || all.has(name)) continue;
+      all.set(name, e.name);
+      if (!project) own.set(name, e.name);
     }
   }
-  return found;
+  return { all, own };
 }
 
-export function report(processes, configured, now, platform) {
+export function report(processes, configured, now, platform, own = configured) {
   const { servers, shared } = group(processes, configured);
   const age = (r) => (r.started ? Math.max(0, Math.round((now - r.started) / 1000)) : null);
+  const candidates = [];
   const rows = servers.map((r) => {
     const configName = configured.get(r.name) ?? configured.get(r.alias) ?? null;
-    const status = keepsState(r.name, configName) ? 'keeps state' : 'shareable';
-    const saving = status === 'shareable' && r.copies > 1 ? Math.max(0, Math.round(r.memory - r.memory / r.copies - r.copies * SHIM_BYTES)) : 0;
+    const status = keepsState(r.name, configName) ? 'keeps state' : 'not known to keep state';
+    const saving = status !== 'keeps state' && r.copies > 1 ? Math.max(0, Math.round(r.memory - r.memory / r.copies - r.copies * SHIM_BYTES)) : 0;
+    const target = own.get(r.name) ?? own.get(r.alias);
+    if (saving > 0 && target && SAFE_NAME.test(target)) candidates.push({ target, saving });
     return { name: r.name, copies: r.copies, memoryBytes: r.memory, oldestSeconds: age(r), status, configName, estimatedSavingBytes: saving };
   }).sort((a, b) => b.memoryBytes - a.memoryBytes);
-  const best = rows.filter((r) => r.configName && r.estimatedSavingBytes > 0).sort((a, b) => b.estimatedSavingBytes - a.estimatedSavingBytes)[0];
-  const quoted = best && (/^[\w.@/-]+$/.test(best.configName) ? best.configName : JSON.stringify(best.configName));
+  const best = candidates.sort((a, b) => b.saving - a.saving)[0];
   return {
     memoryMeasure: platform === 'win32' ? 'private memory (PrivatePageCount)' : 'resident set size (RSS)',
     servers: rows,
@@ -40,7 +46,7 @@ export function report(processes, configured, now, platform) {
     totalCopies: rows.reduce((n, r) => n + r.copies, 0),
     totalMemoryBytes: rows.reduce((n, r) => n + r.memoryBytes, 0),
     estimatedSavingBytes: rows.reduce((n, r) => n + r.estimatedSavingBytes, 0),
-    suggestion: best ? `npx github:TosunDebug/mcp-carpool on ${quoted}` : null,
+    suggestion: best ? `npx github:TosunDebug/mcp-carpool on ${best.target}` : null,
   };
 }
 
@@ -62,15 +68,15 @@ function render(data) {
     out.push(table([['SERVER', 'COPIES', 'MEMORY', 'OLDEST', 'STATUS'],
       ...data.servers.map((r) => [r.name, r.copies, size(r.memoryBytes), duration(r.oldestSeconds), r.status])]));
     out.push(`\nTotal: ${data.totalCopies} copies, ${size(data.totalMemoryBytes)}`);
-    out.push(`Possible saving (estimate): ${size(data.estimatedSavingBytes)}`);
+    out.push(`Possible saving (estimate): ${size(data.estimatedSavingBytes)}, if the servers not known to keep state are shared and their sessions use the same folder`);
   }
   if (data.shared.length) {
     out.push(`\nShared through mcp-carpool:\n${table([['SERVER', 'PROCESSES', 'SESSIONS', 'MEMORY', 'OLDEST'],
       ...data.shared.map((r) => [r.name, r.processes, r.sessions, size(r.memoryBytes), duration(r.oldestSeconds)])])}`);
   }
   out.push(`\nMemory is ${data.memoryMeasure}, child processes included.`);
-  if (data.suggestion) out.push(`\nTry: ${data.suggestion}`);
-  else if (data.servers.length) out.push('\nNo server to suggest: none is shareable, running more than once and listed in a supported config file.');
+  if (data.suggestion) out.push(`\nIf ${data.suggestion.split(' ').at(-1)} does not keep anything between calls, try: ${data.suggestion}`);
+  else if (data.servers.length) out.push('\nNo server to suggest: none of those not known to keep state runs more than once and is listed in a user config file.');
   return `${out.join('\n')}\n`;
 }
 
@@ -88,7 +94,8 @@ export async function scan(argv, io) {
     io.stderr.write(`Could not read the process list (${error.code ?? 'command failed'}).\n`);
     return 1;
   }
-  const data = report(processes, configuredServers(context), Date.now(), platform);
+  const { all, own } = configuredServers(context);
+  const data = report(processes, all, Date.now(), platform, own);
   io.stdout.write(argv.includes('--json') ? `${JSON.stringify(data, null, 2)}\n` : render(data));
   return 0;
 }

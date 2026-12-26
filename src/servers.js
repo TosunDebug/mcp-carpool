@@ -1,8 +1,13 @@
 // Names an MCP server by its package, never by its raw command line (which may hold secrets).
 
-const STATEFUL = /playwright|puppeteer|chrome-?devtools|browser|selenium|serena|blender|desktop-?commander|sequential-?thinking/i;
+const STATEFUL = /playwright|puppeteer|chrome-?devtools|browser|selenium|serena|blender|desktop-?commander|sequential-?thinking|filesystem|(?<![a-z])(?:repl|ssh|tmux|(?:power)?shell|terminal|jupyter|notebook)s?(?:mcp)?(?![a-z])/i;
 const LOOKS_MCP = /(^|[^a-z])mcp([^a-z]|$)|modelcontextprotocol|context7|desktop-commander/i;
 const MCP_ARG = /^(mcp|mcp-server|start-mcp-server|--mcp)$/;
+
+// A name that can be pasted into any shell as it is.
+export const SAFE_NAME = /^[A-Za-z0-9@][\w.@/-]*$/;
+// For names and paths read from files: no terminal escapes or line breaks.
+export const printable = (text) => String(text).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '?');
 
 export const keepsState = (...names) => names.some((n) => STATEFUL.test(n ?? ''));
 

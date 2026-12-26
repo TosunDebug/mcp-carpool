@@ -77,3 +77,24 @@ test('CLAUDE_CONFIG_DIR and CODEX_HOME move the user files', (t) => {
   assert.deepEqual(found({}), files.slice(0, 2));
   assert.deepEqual(found({ CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CODEX_HOME: path.join(dir, 'codex') }), files.slice(2));
 });
+
+test('off still works after a formatter spreads the array and adds trailing commas and comments', () => {
+  const spread = (items, note = '') => `[\n${items.map((v) => `  ${JSON.stringify(v)},${note}`).join('\n')}\n]`;
+  const spaced = (items) => `[\n${items.map((v) => `  ${JSON.stringify(v)} # why, though\n  ,`).join('\n')}\n]`;
+  for (const format of [spread, (items) => spread(items, ' # a, b'), spaced]) {
+    for (const eol of ['\n', '\r\n']) {
+      for (const original of [[], ['-y']]) {
+        const before = `[mcp_servers.s]\ncommand = "npx"\nargs = ${JSON.stringify(original)}\n`.replace(/\n/g, eol);
+        const reformatted = `[mcp_servers.s]\ncommand = "node"\nargs = ${format([...prefix, 'npx', ...original])}\n`.replace(/\n/g, eol);
+        const off = unwrap(reformatted, parseEntries(reformatted, 'toml')[0], 'toml');
+        const e = parseEntries(off, 'toml')[0];
+        assert.deepEqual([e.command.value, ...e.args.items.map((i) => i.value)], ['npx', ...original], `${off}\nwas ${before}`);
+      }
+    }
+  }
+  // One item and a comma on one line, JSON with line breaks.
+  const toml = `[mcp_servers.s]\ncommand = "node"\nargs = [${[...prefix, 'npx'].map((v) => JSON.stringify(v)).join(', ')}, ]\n`;
+  assert.match(unwrap(toml, parseEntries(toml, 'toml')[0], 'toml'), /args = \[ *\]/);
+  const json = JSON.stringify({ mcpServers: { s: { command: 'node', args: [...prefix, 'npx'] } } }, null, 2);
+  assert.deepEqual(JSON.parse(unwrap(json, parseEntries(json, 'json')[0], 'json')).mcpServers.s, { command: 'npx', args: [] });
+});

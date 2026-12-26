@@ -148,3 +148,62 @@ test('CODEX_HOME: on and off edit the file there', async (t) => {
   assert.equal(await off(['ctx', '--client', 'codex'], s.io), 0);
   assert.deepEqual(s.read(moved), before);
 });
+
+const PROJECT = '{\n  "mcpServers": {\n    "p": { "command": "npx", "args": ["-y", "p-mcp"] },\n    "ctx": { "command": "npx", "args": ["-y", "@upstash/context7-mcp"] }\n  }\n}\n';
+
+test('on changes a project file only when --file names it; off works without', async (t) => {
+  const s = setup(t);
+  const files = [path.join(s.dir, '.mcp.json'), path.join(s.dir, '.cursor', 'mcp.json')];
+  fs.mkdirSync(path.join(s.dir, '.cursor'));
+  for (const f of files) fs.writeFileSync(f, PROJECT);
+  assert.equal(await on(['p'], s.io), 1);
+  assert.match(s.output(), /shared with your team/);
+  assert.match(s.output(), /npx github:TosunDebug\/mcp-carpool on p --file \.mcp\.json\n/);
+  assert.match(s.output(), /on p --file \.cursor\/mcp\.json\n/);
+  assert.doesNotMatch(s.output(), /Turned on|Do not commit/);
+  for (const f of files) assert.equal(fs.readFileSync(f, 'utf8'), PROJECT);
+  assert.ok(!fs.existsSync(path.join(s.home, '.mcp-carpool')));
+
+  // the same name in a user file is still handled
+  assert.equal(await on(['ctx'], s.io), 0);
+  assert.match(s.output(), /Turned on: ctx \[claude, user\]/);
+  assert.match(s.output(), /Skipped: ctx \[claude, user\] in .*\.mcp\.json/);
+  for (const f of files) assert.equal(fs.readFileSync(f, 'utf8'), PROJECT);
+
+  assert.equal(await on(['p', '--file', '.mcp.json', '--dry-run'], s.io), 0);
+  assert.doesNotMatch(s.output(), /Do not commit/);
+  assert.equal(await on(['p', '--file', '.mcp.json'], s.io), 0);
+  assert.match(s.output(), /Do not commit .*\.mcp\.json: it now contains a path that only works on this computer\./);
+  assert.equal(await off(['p'], s.io), 0);
+  assert.equal(fs.readFileSync(files[0], 'utf8'), PROJECT);
+});
+
+test('the manual instructions point at a shim that is really installed', async (t) => {
+  const s = setup(t);
+  const shim = path.join(s.installed, 'bin', 'mcp-carpool.js');
+  assert.equal(await on(['table', '--dry-run'], s.io), 1);
+  assert.ok(!fs.existsSync(shim));
+  assert.equal(await on(['table'], s.io), 1);
+  assert.ok(fs.existsSync(shim));
+});
+
+test('control characters in names, paths and scopes are not printed', async (t) => {
+  const s = setup(t);
+  const evil = 'x\u001b[2J\n\u009by';
+  const server = { command: 'npx', args: ['-y', 'x-mcp'] };
+  fs.writeFileSync(s.claude, JSON.stringify({ mcpServers: { [evil]: server, table: { command: 1 } }, projects: { [evil]: { mcpServers: { [evil]: server } } } }));
+  assert.equal(await on(['nope'], s.io), 1);
+  assert.equal(await on([evil], s.io), 0);
+  assert.equal(await off([evil], s.io), 0);
+  assert.doesNotMatch(s.output().replace(/\n/g, ''), /\p{Cc}/u);
+  assert.doesNotMatch(s.output(), /^y/m);
+});
+
+test('an entry that vanishes before the write is not reported as turned on', async (t) => {
+  const s = setup(t);
+  s.io.beforeRename = () => fs.writeFileSync(s.codex, 'model = "x"\n');
+  assert.equal(await on(['ctx'], s.io), 1);
+  assert.doesNotMatch(s.output(), /Turned on: ctx \[codex/);
+  assert.match(s.output(), /Not changed: ctx \[codex/);
+  assert.match(s.output(), /Turned on: ctx \[claude/);
+});

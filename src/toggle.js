@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { locations, readConfig, writeAtomic, parseEntries, tomlStatements, wrap, unwrap } from './clients.js';
-import { identify, keepsState, carpoolRole, baseName } from './servers.js';
+import { identify, keepsState, carpoolRole, baseName, SAFE_NAME, printable } from './servers.js';
 
 export const on = (argv, io) => toggle('on', argv, io);
 export const off = (argv, io) => toggle('off', argv, io);
@@ -21,7 +21,7 @@ function decide(mode, e, force) {
   if (e.problem) return { manual: e.problem };
   if (isWrapped(e) === (mode === 'on')) return { already: true };
   if (mode === 'on' && !force && keepsState(e.name, identify(real(e)))) {
-    return { refuse: 'it keeps state (browser, project or app session), so sharing would mix sessions; --force overrides' };
+    return { refuse: 'it keeps state (browser, project, files, shell or terminal, remote connection, notebook or app session), so sharing would mix sessions; --force overrides' };
   }
   return { apply: true };
 }
@@ -82,21 +82,27 @@ function edit(mode, text, format, target, options) {
   return next;
 }
 
+// Returns the targets it changed (or, on a dry run, would change).
 function rewrite(mode, { file, format }, targets, options, io) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const { buffer, bom, text } = readConfig(file);
     let next = text;
-    for (const target of targets) next = edit(mode, next, format, target, options);
-    if (next === text || options['dry-run']) return;
+    const changed = [];
+    for (const target of targets) {
+      const after = edit(mode, next, format, target, options);
+      if (after !== next) changed.push(target);
+      next = after;
+    }
+    if (!changed.length || options['dry-run']) return changed;
     options.install?.();
-    if (writeAtomic(file, buffer, bom + next, io.beforeRename)) return;
+    if (writeAtomic(file, buffer, bom + next, io.beforeRename)) return changed;
   }
   throw new Error('the file kept changing while being edited; close the app that writes it and retry');
 }
 
 async function toggle(mode, argv, io) {
-  const say = (line) => io.stdout.write(`${line}\n`);
-  const complain = (line) => io.stderr.write(`${line}\n`);
+  const say = (line) => io.stdout.write(`${printable(line)}\n`);
+  const complain = (line) => io.stderr.write(`${printable(line)}\n`);
   let parsed;
   try {
     parsed = parseArgs({
@@ -140,10 +146,27 @@ async function toggle(mode, argv, io) {
     if (names.length) complain(`Found: ${names.join(', ')}`);
     return 1;
   }
-  if (matches.length > 1) say(`"${wanted}" is defined ${matches.length} times; applying to every one (narrow with --client or --file).`);
-
   if (mode === 'on') Object.assign(options, installation(io, home));
   const label = (e) => `${e.name} [${e.location.client}, ${e.scope}] in ${e.location.file}`;
+  const relative = (e) => path.relative(cwd, e.location.file).replaceAll('\\', '/');
+  const commitWarning = (e) => complain(`Do not commit ${relative(e)}: it now contains a path that only works on this computer.`);
+
+  // A project file is changed only when --file names it.
+  const shared = mode === 'on' && !options.file
+    ? matches.filter((e) => e.location.project && (({ apply, manual }) => apply || manual)(decide(mode, e, options.force)))
+    : [];
+  matches = matches.filter((e) => !shared.includes(e));
+  if (shared.length && !matches.length) failed = true;
+  for (const e of shared) {
+    complain(`${matches.length ? 'Skipped' : 'Refused'}: ${label(e)}: the file is shared with your team, and "on" would write a path that only works on this computer.`);
+    const flags = `${options.force ? ' --force' : ''}${options['any-folder'] ? ' --any-folder' : ''}`;
+    complain(SAFE_NAME.test(e.name)
+      ? `  To change it anyway: npx github:TosunDebug/mcp-carpool on ${e.name} --file ${relative(e)}${flags}`
+      : `  To change it anyway, add --file ${relative(e)} to your command.`);
+  }
+
+  if (matches.length > 1) say(`"${wanted}" is defined ${matches.length} times; applying to every one (narrow with --client or --file).`);
+
   const files = new Map();
   for (const e of matches) {
     const d = decide(mode, e, options.force);
@@ -155,24 +178,42 @@ async function toggle(mode, argv, io) {
       else {
         complain(`Not touched: ${label(e)}: ${d.manual}. Edit it by hand:`);
         const env = e.envNames.map((n) => `"--env", ${JSON.stringify(n)}, `).join('');
-        complain(mode === 'on'
-          ? `  command = "node"\n  args = [${JSON.stringify(options.shim)}, "run", ${env}"--", "<your current command>", <your current args>]`
-          : '  set command and args back to what follows "--" in args');
+        if (mode === 'off') complain('  set command and args back to what follows "--" in args');
+        else {
+          complain('  command = "node"');
+          complain(`  args = [${JSON.stringify(options.shim)}, "run", ${env}"--", "<your current command>", <your current args>]`);
+          if (e.location.project) commitWarning(e);
+          // The lines above point at the installed copy, so it has to exist.
+          try {
+            if (!options['dry-run']) options.install();
+          } catch (error) {
+            complain(`Failed: could not install ${options.shim}: ${error.code ?? error.message}.`);
+          }
+        }
       }
     }
   }
 
   let changed = false;
   for (const targets of files.values()) {
+    let done;
     try {
-      rewrite(mode, targets[0].location, targets, options, io);
+      done = rewrite(mode, targets[0].location, targets, options, io);
     } catch (error) {
       complain(`Failed: ${targets[0].location.file}: ${error.code ?? error.message}. The file was not changed.`);
       failed = true;
       continue;
     }
-    changed = true;
-    for (const e of targets) say(`${options['dry-run'] ? `Would turn ${mode}` : `Turned ${mode}`}: ${label(e)}`);
+    for (const e of targets) {
+      if (!done.includes(e)) {
+        complain(`Not changed: ${label(e)}: the file changed while this command ran; run it again.`);
+        failed = true;
+        continue;
+      }
+      changed = true;
+      say(`${options['dry-run'] ? `Would turn ${mode}` : `Turned ${mode}`}: ${label(e)}`);
+      if (mode === 'on' && e.location.project && !options['dry-run']) commitWarning(e);
+    }
   }
   if (changed && options['dry-run']) say('Dry run: nothing was written.');
   else if (changed) say(mode === 'on'

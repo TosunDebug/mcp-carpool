@@ -80,3 +80,42 @@ test('a crashed server\'s orphan is still ended', { skip: process.platform !== '
   a.write({ id: 9, method: 'tools/call', params: { name: 'crash' } });
   await until(() => a.code !== undefined && !alive(orphan), 'orphan gone');
 });
+
+test('a server that stops reading its stdin is ended after the time limit, with the reason', async (t) => {
+  const box = sandbox(t, { MCP_CARPOOL_STALL_MS: '1500' });
+  const [a, b] = [await ready(box), await ready(box)];
+  const { pid } = await box.info(a);
+  await a.tool('deaf');
+  a.write({ id: 'big', method: 'tools/call', params: { name: 'echo', arguments: { value: 'x'.repeat(4e6) } } });
+  await until(() => a.code !== undefined && b.code !== undefined && !alive(pid), 'stuck server ended', 30000);
+  assert.deepEqual([a.code, b.code], [1, 1]);
+  assert.match(a.stderr, /mcp-carpool: server did not read its waiting input within 2 s, ending it/);
+});
+
+// The shim's own pause: a client that stops reading stdout.
+const stalled = async (box) => {
+  const a = await ready(box);
+  const info = await box.info(a);
+  a.child.stdout.pause();
+  a.write({ id: 'big', method: 'tools/call', params: { name: 'echo', arguments: { value: 'x'.repeat(8e6) } } });
+  await sleep(1000);
+  return { a, info };
+};
+
+test('a shim blocked on stdout ends when the client goes away', async (t) => {
+  const box = sandbox(t);
+  const { a } = await stalled(box);
+  a.child.stdin.destroy();
+  a.child.stdout.destroy();
+  await until(() => a.code !== undefined, 'shim exit', 30000);
+});
+
+test('a shim blocked on stdout notices a dead hub once the client reads again', async (t) => {
+  const box = sandbox(t);
+  const { a, info } = await stalled(box);
+  process.kill(info.hub);
+  a.child.stdout.resume();
+  await until(() => a.code !== undefined, 'shim exit', 30000);
+  assert.equal(a.code, 1);
+  try { process.kill(info.pid); } catch {} // the killed hub could not end its server
+});

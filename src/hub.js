@@ -10,6 +10,7 @@ import { startServer, stopTree } from './proc.js';
 
 const BIN = fileURLToPath(new URL('../bin/mcp-carpool.js', import.meta.url));
 const MAX_BACKLOG = 4 * MAX_LINE;
+const STALL_MS = 60000; // how long a full server stdin may hold up every client
 
 export function main(mode) {
   if (mode === 'serve') return serve();
@@ -46,11 +47,12 @@ async function serve() {
   const config = JSON.parse(process.env.MCP_CARPOOL_HUB);
   delete process.env.MCP_CARPOOL_HUB;
   const idleMs = Number(process.env.MCP_CARPOOL_IDLE_MS) || 60000;
+  const stallMs = Number(process.env.MCP_CARPOOL_STALL_MS) || STALL_MS;
   const secret = loadKey();
   const addr = address(secret, hubKey(config));
   const clients = new Map(); // cid -> socket
   const stopping = new Set();
-  const paused = new Set(); // server stdins that are full
+  const paused = new Map(); // full server stdin -> its time limit
   let lanes = 0;
   let next = 0;
   let idle;
@@ -113,7 +115,12 @@ async function serve() {
       return {
         send(msg) {
           if (child.stdin.writable && !child.stdin.write(`${JSON.stringify(msg)}\n`) && !paused.has(child.stdin)) {
-            paused.add(child.stdin);
+            // Paused sockets hide a client that left, so this cannot wait forever.
+            paused.set(child.stdin, setTimeout(() => {
+              stderr(`mcp-carpool: server did not read its waiting input within ${Math.round(stallMs / 1000)} s, ending it\n`);
+              resume(child.stdin);
+              finish(1);
+            }, stallMs));
             for (const socket of clients.values()) socket.pause();
             child.stdin.once('drain', () => resume(child.stdin));
             child.once('close', () => resume(child.stdin));
@@ -130,6 +137,7 @@ async function serve() {
   });
 
   function resume(stdin) {
+    clearTimeout(paused.get(stdin));
     if (paused.delete(stdin) && !paused.size) for (const socket of clients.values()) socket.resume();
   }
 

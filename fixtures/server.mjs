@@ -13,7 +13,8 @@ let asks = 0;
 
 if (process.env.FIXTURE_DIE) { process.stderr.write('fixture: cannot start\n'); process.exit(7); }
 
-createInterface({ input: process.stdin }).on('line', (line) => {
+const input = createInterface({ input: process.stdin });
+input.on('line', (line) => {
   const { id, method, params = {}, result, error } = JSON.parse(line);
   if (method === undefined) return asked.get(id)?.({ result, error });
   calls.push(method);
@@ -42,6 +43,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   switch (params.name) {
     case 'info': return text({ pid: process.pid, hub: process.ppid, argv: process.argv.slice(2), cwd: process.cwd(), value: process.env.FIXTURE_VALUE ?? null });
     case 'echo': return text(args.value);
+    case 'deaf': // stays alive and never reads again
+      setInterval(() => {}, 1000);
+      text('deaf');
+      return setImmediate(() => input.pause());
     case 'calls': return text({ calls, cancelled, running: [...running.keys()] });
     case 'sleep':
       return running.set(id, setTimeout(() => { running.delete(id); text('slept'); }, args.ms));

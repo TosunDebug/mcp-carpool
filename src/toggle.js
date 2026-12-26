@@ -130,7 +130,7 @@ async function toggle(mode, argv, io) {
   const all = [];
   for (const location of locations({ homedir: home, cwd, env: io.env ?? process.env })) {
     if (options.client && location.client !== options.client) continue;
-    if (options.file && path.resolve(cwd, options.file) !== path.resolve(location.file)) continue;
+    if (options.file && path.relative(path.resolve(cwd, options.file), location.file) !== '') continue;
     try {
       for (const e of parseEntries(readConfig(location.file).text, location.format)) all.push({ ...e, location });
     } catch (error) {
@@ -170,18 +170,26 @@ async function toggle(mode, argv, io) {
   const files = new Map();
   for (const e of matches) {
     const d = decide(mode, e, options.force);
-    if (d.already) say(`Already ${mode}: ${label(e)}`);
+    if (d.already) {
+      const anyFolder = mode === 'on' && values(e).slice(0, values(e).indexOf('--')).includes('--any-folder');
+      if (options['any-folder'] && !anyFolder) {
+        failed = true;
+        complain(`Already on without --any-folder: ${label(e)}. Run "off" first, then "on" with --any-folder.`);
+      } else say(`Already ${mode}: ${label(e)}${anyFolder ? ' (--any-folder)' : ''}`);
+    }
     else if (d.apply) files.set(e.location.file, [...(files.get(e.location.file) ?? []), e]);
     else {
       failed = true;
       if (d.refuse) complain(`Refused: ${label(e)}: ${d.refuse}.`);
       else {
         complain(`Not touched: ${label(e)}: ${d.manual}. Edit it by hand:`);
-        const env = e.envNames.map((n) => `"--env", ${JSON.stringify(n)}, `).join('');
+        const flags = [...(options['any-folder'] ? ['--any-folder'] : []), ...e.envNames.flatMap((n) => ['--env', n])]
+          .map((f) => `${JSON.stringify(f)}, `).join('');
         if (mode === 'off') complain('  set command and args back to what follows "--" in args');
         else {
           complain('  command = "node"');
-          complain(`  args = [${JSON.stringify(options.shim)}, "run", ${env}"--", "<your current command>", <your current args>]`);
+          complain(`  args = [${JSON.stringify(options.shim)}, "run", ${flags}"--", "<your current command>", <your current args>]`);
+          if (d.manual.startsWith('uses envFile')) complain('  Add "--env", "<NAME>" before "--" for every variable in the env file, or projects with different values will share one process.');
           if (e.location.project) commitWarning(e);
           // The lines above point at the installed copy, so it has to exist.
           try {

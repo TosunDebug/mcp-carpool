@@ -207,3 +207,33 @@ test('an entry that vanishes before the write is not reported as turned on', asy
   assert.match(s.output(), /Not changed: ctx \[codex/);
   assert.match(s.output(), /Turned on: ctx \[claude/);
 });
+
+test('on --any-folder on a shared entry without it fails and writes nothing', async (t) => {
+  const s = setup(t);
+  assert.equal(await on(['multi'], s.io), 0);
+  const before = s.read(s.claude);
+  assert.equal(await on(['multi', '--any-folder'], s.io), 1);
+  assert.match(s.output(), /Already on without --any-folder: multi \[claude, user\] in .*\. Run "off" first, then "on" with --any-folder\./);
+  assert.deepEqual(s.read(s.claude), before);
+});
+
+test('an entry shared with --any-folder stays "Already on" and says so', async (t) => {
+  const s = setup(t);
+  assert.equal(await on(['multi', '--any-folder'], s.io), 0);
+  assert.equal(await on(['multi', '--any-folder'], s.io), 0);
+  assert.equal(await on(['multi'], s.io), 0);
+  assert.equal(s.output().match(/^Already on: .*\(--any-folder\)$/gm)?.length, 2);
+});
+
+test('manual steps for an envFile entry name the env flags and keep --any-folder', async (t) => {
+  const s = setup(t);
+  fs.writeFileSync(path.join(s.dir, '.mcp.json'), '{"mcpServers":{"filed":{"command":"npx","args":["x"],"envFile":".env"}}}');
+  assert.equal(await on(['filed', '--file', '.mcp.json', '--any-folder', '--dry-run'], s.io), 1);
+  assert.match(s.output(), /"run", "--any-folder", "--", "<your current command>"/);
+  assert.ok(s.output().includes('  Add "--env", "<NAME>" before "--" for every variable in the env file, or projects with different values will share one process.\n'));
+});
+
+test('--file matches a path written in another letter case', { skip: process.platform !== 'win32' }, async (t) => {
+  const s = setup(t);
+  assert.equal(await on(['multi', '--file', s.claude.toUpperCase()], s.io), 0);
+});

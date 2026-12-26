@@ -13,7 +13,7 @@ export function locations({ homedir, cwd, env = process.env }) {
     ['cursor', path.join(cwd, '.cursor', 'mcp.json'), 'json', true],
     ['codex', path.join(moved('CODEX_HOME', path.join(homedir, '.codex')), 'config.toml'), 'toml'],
   ].map(([client, file, format, project = false]) => ({ client, file, format, project }));
-  return list.filter((l, i) => list.findIndex((o) => o.file === l.file) === i && fs.existsSync(l.file));
+  return list.filter((l, i) => list.findIndex((o) => path.relative(o.file, l.file) === '') === i && fs.existsSync(l.file));
 }
 
 export function readConfig(file) {

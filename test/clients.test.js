@@ -98,3 +98,12 @@ test('off still works after a formatter spreads the array and adds trailing comm
   const json = JSON.stringify({ mcpServers: { s: { command: 'node', args: [...prefix, 'npx'] } } }, null, 2);
   assert.deepEqual(JSON.parse(unwrap(json, parseEntries(json, 'json')[0], 'json')).mcpServers.s, { command: 'npx', args: [] });
 });
+
+test('the home folder written in another letter case is one user file', { skip: process.platform !== 'win32' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carpool-case-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, '.cursor'));
+  fs.writeFileSync(path.join(dir, '.cursor', 'mcp.json'), '{}');
+  const found = locations({ homedir: dir, cwd: dir.toUpperCase(), env: {} });
+  assert.deepEqual(found.map((l) => l.project), [false]);
+});

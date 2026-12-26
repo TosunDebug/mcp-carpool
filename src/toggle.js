@@ -1,0 +1,182 @@
+// `on` routes one config entry through the shim; `off` puts the original command and args back.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { locations, readConfig, writeAtomic, parseEntries, tomlStatements, wrap, unwrap } from './clients.js';
+import { identify, keepsState, carpoolRole, baseName } from './servers.js';
+
+export const on = (argv, io) => toggle('on', argv, io);
+export const off = (argv, io) => toggle('off', argv, io);
+
+const values = (e) => [e.command.value, ...(e.args?.items.map((i) => i.value) ?? [])];
+const isWrapped = (e) => baseName(e.command.value) === 'node' && /[\\/]\.mcp-carpool[\\/]/.test(e.args?.items[0]?.value ?? '') && carpoolRole(values(e)) === 'shim';
+const real = (e) => (isWrapped(e) ? values(e).slice(values(e).indexOf('--') + 1) : values(e));
+const id = (e) => `${e.scope}\n${e.name}`;
+
+// What to do with one entry: 'apply', 'already', or a reason to leave it alone.
+function decide(mode, e, force) {
+  if (e.url) return { refuse: 'it is a remote (url) server, which is not started once per session' };
+  if (e.problem) return { manual: e.problem };
+  if (isWrapped(e) === (mode === 'on')) return { already: true };
+  if (mode === 'on' && !force && keepsState(e.name, identify(real(e)))) {
+    return { refuse: 'it keeps state (browser, project or app session), so sharing would mix sessions; --force overrides' };
+  }
+  return { apply: true };
+}
+
+// The copy under the home directory is what configs point at, so it survives npx cache cleanups.
+function installation(io, home) {
+  const root = io.root ?? fileURLToPath(new URL('..', import.meta.url));
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const dir = path.join(home, '.mcp-carpool', pkg.version);
+  const shim = path.join(dir, typeof pkg.bin === 'string' ? pkg.bin : Object.values(pkg.bin)[0]);
+  const install = () => {
+    if (path.resolve(root) === path.resolve(dir)) return;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const part of ['package.json', 'bin', 'src']) fs.cpSync(path.join(root, part), path.join(dir, part), { recursive: true });
+  };
+  return { shim, install };
+}
+
+// Throws unless the edit changed exactly the command and args of this one entry.
+function verify(before, after, format, old, expected) {
+  const found = parseEntries(after, format).find((e) => id(e) === id(old));
+  let same = found && isDeepStrictEqual(values(found), expected);
+  if (same && format === 'json') {
+    const a = JSON.parse(before);
+    const b = JSON.parse(after);
+    const [x, y] = [a, b].map((root) => old.key.reduce((node, k) => node[k], root));
+    for (const k of ['command', 'args']) {
+      if (k in y) x[k] = y[k];
+      else delete x[k];
+    }
+    same = isDeepStrictEqual(a, b);
+  } else if (same) {
+    const rest = (text) => tomlStatements(text)
+      .filter((s) => !(s.path.length === 3 && s.path[0] === 'mcp_servers' && s.path[1] === old.name && ['command', 'args'].includes(s.path[2])))
+      .map((s) => [s.path, s.value && text.slice(s.value.start, s.value.end)]);
+    same = isDeepStrictEqual(rest(before), rest(after));
+  }
+  if (!same) throw new Error('the edit could not be verified');
+}
+
+function edit(mode, text, format, target, options) {
+  const e = parseEntries(text, format).find((x) => id(x) === id(target));
+  if (!e || !decide(mode, e, options.force).apply) return text;
+  let next;
+  let expected;
+  if (mode === 'on') {
+    const flags = [...(options['any-folder'] ? ['--any-folder'] : []), ...e.envNames.flatMap((n) => ['--env', n])];
+    const prefix = [options.shim, 'run', ...flags, '--'];
+    next = wrap(text, e, prefix, format);
+    expected = ['node', ...prefix, ...values(e)];
+    const back = parseEntries(next, format).find((x) => id(x) === id(e));
+    if (unwrap(next, back, format) !== text) throw new Error('off could not restore this entry exactly');
+  } else {
+    next = unwrap(text, e, format);
+    expected = real(e);
+  }
+  verify(text, next, format, e, expected);
+  return next;
+}
+
+function rewrite(mode, { file, format }, targets, options, io) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { buffer, bom, text } = readConfig(file);
+    let next = text;
+    for (const target of targets) next = edit(mode, next, format, target, options);
+    if (next === text || options['dry-run']) return;
+    options.install?.();
+    if (writeAtomic(file, buffer, bom + next, io.beforeRename)) return;
+  }
+  throw new Error('the file kept changing while being edited; close the app that writes it and retry');
+}
+
+async function toggle(mode, argv, io) {
+  const say = (line) => io.stdout.write(`${line}\n`);
+  const complain = (line) => io.stderr.write(`${line}\n`);
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        client: { type: 'string' },
+        file: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        ...(mode === 'on' && { force: { type: 'boolean' }, 'any-folder': { type: 'boolean' } }),
+      },
+    });
+  } catch {
+    parsed = null;
+  }
+  if (parsed?.positionals.length !== 1) {
+    complain(`usage: mcp-carpool ${mode} <server> [--client claude|cursor|codex] [--file path] [--dry-run]${mode === 'on' ? ' [--force] [--any-folder]' : ''}`);
+    return 2;
+  }
+  const { values: options, positionals: [wanted] } = parsed;
+  const home = io.homedir ?? os.homedir();
+  const cwd = io.cwd ?? process.cwd();
+  let failed = false;
+
+  const all = [];
+  for (const location of locations({ homedir: home, cwd, env: io.env ?? process.env })) {
+    if (options.client && location.client !== options.client) continue;
+    if (options.file && path.resolve(cwd, options.file) !== path.resolve(location.file)) continue;
+    try {
+      for (const e of parseEntries(readConfig(location.file).text, location.format)) all.push({ ...e, location });
+    } catch (error) {
+      complain(`Skipped ${location.file}: ${error.code ?? error.message}. Nothing in it was changed.`);
+      failed = true;
+    }
+  }
+  let matches = all.filter((e) => e.name === wanted);
+  if (!matches.length) matches = all.filter((e) => e.command && !e.problem && identify(real(e)) === wanted);
+  if (!matches.length) {
+    complain(`No server named "${wanted}" in the supported config files.`);
+    const names = [...new Set(all.map((e) => e.name))];
+    if (names.length) complain(`Found: ${names.join(', ')}`);
+    return 1;
+  }
+  if (matches.length > 1) say(`"${wanted}" is defined ${matches.length} times; applying to every one (narrow with --client or --file).`);
+
+  if (mode === 'on') Object.assign(options, installation(io, home));
+  const label = (e) => `${e.name} [${e.location.client}, ${e.scope}] in ${e.location.file}`;
+  const files = new Map();
+  for (const e of matches) {
+    const d = decide(mode, e, options.force);
+    if (d.already) say(`Already ${mode}: ${label(e)}`);
+    else if (d.apply) files.set(e.location.file, [...(files.get(e.location.file) ?? []), e]);
+    else {
+      failed = true;
+      if (d.refuse) complain(`Refused: ${label(e)}: ${d.refuse}.`);
+      else {
+        complain(`Not touched: ${label(e)}: ${d.manual}. Edit it by hand:`);
+        const env = e.envNames.map((n) => `"--env", ${JSON.stringify(n)}, `).join('');
+        complain(mode === 'on'
+          ? `  command = "node"\n  args = [${JSON.stringify(options.shim)}, "run", ${env}"--", "<your current command>", <your current args>]`
+          : '  set command and args back to what follows "--" in args');
+      }
+    }
+  }
+
+  let changed = false;
+  for (const targets of files.values()) {
+    try {
+      rewrite(mode, targets[0].location, targets, options, io);
+    } catch (error) {
+      complain(`Failed: ${targets[0].location.file}: ${error.code ?? error.message}. The file was not changed.`);
+      failed = true;
+      continue;
+    }
+    changed = true;
+    for (const e of targets) say(`${options['dry-run'] ? `Would turn ${mode}` : `Turned ${mode}`}: ${label(e)}`);
+  }
+  if (changed && options['dry-run']) say('Dry run: nothing was written.');
+  else if (changed) say(mode === 'on'
+    ? 'Applies to agent sessions started from now on; open sessions keep their own copy.'
+    : 'Applies to agent sessions started from now on; open sessions keep using the shared process.');
+  return failed ? 1 : 0;
+}

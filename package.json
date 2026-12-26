@@ -1,7 +1,7 @@
 {
   "name": "mcp-carpool",
   "version": "0.1.0",
-  "description": "Share one MCP server process between agent sessions.",
+  "description": "See how many copies of each MCP server your AI agents run, and share one between sessions.",
   "type": "module",
   "license": "MIT",
   "author": "TosunDebug",
@@ -10,7 +10,7 @@
   "files": ["bin", "src", "LICENSE"],
   "engines": { "node": ">=20" },
   "scripts": { "test": "node --test" },
-  "keywords": ["mcp", "model-context-protocol", "cli", "ai"],
+  "keywords": ["mcp", "model-context-protocol", "cli", "ai", "claude-code", "codex", "cursor"],
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
     "@modelcontextprotocol/server-everything": "2026.8.31",

@@ -1,0 +1,28 @@
+{
+  "numStartups": 12,
+  "mcpServers": {
+    "ctx": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "env": { "API_KEY": "SECRET-VALUE-1", "OTHER": "SECRET-VALUE-2" }
+    },
+    "multi": {
+      "command": "cmd",
+      "args": [
+        "/c",
+        "npx",
+        "-y",
+        "some-mcp@latest",
+        "C:\\dir with space\\x \"q\" \u00e9 ü"
+      ]
+    },
+    "noargs": { "command": "C:\\tools\\tool-mcp.exe" },
+    "emptyargs": {"command":"tool2-mcp","args":[]},
+    "remote": { "type": "http", "url": "https://example.com/mcp" },
+    "browser": { "command": "npx", "args": ["@playwright/mcp@latest"] }
+  },
+  "projects": {
+    "C:/work/a": { "mcpServers": { "ctx": { "command": "npx", "args": [ "-y", "@upstash/context7-mcp" ] } }, "history": ["x } { \" ]"] }
+  }
+}

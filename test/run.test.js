@@ -134,11 +134,11 @@ test('echo | shim: answers to what was already sent arrive before exit', async (
 });
 
 test('command line: usage errors exit 2 and keep stdout clean', () => {
-  for (const args of [[], ['run'], ['run', 'node'], ['run', '--env', '--', 'node'], ['run', '--nope', '--', 'node'], ['constructor']]) {
+  for (const args of [['run'], ['run', 'node'], ['run', '--env', '--', 'node'], ['run', '--nope', '--', 'node'], ['constructor']]) {
     const out = spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', windowsHide: true });
     assert.equal(out.status, 2, args.join(' '));
     assert.equal(out.stdout, '');
-    assert.match(out.stderr, /Usage: mcp-carpool run/);
+    assert.match(out.stderr, args[0] === 'run' ? /Usage: mcp-carpool run/ : /mcp-carpool run /);
   }
   assert.equal(spawnSync(process.execPath, [BIN, '--version'], { encoding: 'utf8', windowsHide: true }).stdout, '0.1.0\n');
 });

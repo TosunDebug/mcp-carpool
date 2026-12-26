@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { on, off } from '../src/toggle.js';
+
+const fixture = (f) => fs.readFileSync(new URL(`../fixtures/config/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carpool-toggle-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const home = path.join(dir, 'home');
+  const root = path.join(dir, 'tool');
+  for (const [file, text] of [
+    [path.join(root, 'package.json'), '{"version":"9.9.9","bin":{"mcp-carpool":"bin/mcp-carpool.js"}}'],
+    [path.join(root, 'bin', 'mcp-carpool.js'), ''],
+    [path.join(root, 'src', 'a.js'), ''],
+    [path.join(home, '.claude.json'), '\uFEFF' + fixture('claude.json').replace(/\n/g, '\r\n')],
+    [path.join(home, '.codex', 'config.toml'), fixture('codex.toml')],
+  ]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+  const out = [];
+  const stream = { write: (s) => out.push(s) };
+  const io = { stdout: stream, stderr: stream, env: {}, homedir: home, cwd: dir, platform: process.platform, root };
+  const claude = path.join(home, '.claude.json');
+  const codex = path.join(home, '.codex', 'config.toml');
+  return { dir, home, io, claude, codex, read: (f) => fs.readFileSync(f), output: () => out.join(''), installed: path.join(home, '.mcp-carpool', '9.9.9') };
+}
+
+test('on then off restores every matching file byte for byte', async (t) => {
+  const s = setup(t);
+  const before = [s.read(s.claude), s.read(s.codex)];
+  assert.equal(await on(['ctx'], s.io), 0);
+  assert.ok(fs.existsSync(path.join(s.installed, 'bin', 'mcp-carpool.js')));
+  assert.ok(fs.existsSync(path.join(s.installed, 'package.json')));
+  const user = JSON.parse(s.read(s.claude).toString().slice(1)).mcpServers.ctx;
+  assert.equal(user.command, 'node');
+  assert.deepEqual(user.args, [path.join(s.installed, 'bin', 'mcp-carpool.js'), 'run', '--env', 'API_KEY', '--env', 'OTHER', '--', 'npx', '-y', '@upstash/context7-mcp']);
+  assert.match(s.output(), /defined 3 times/);
+  assert.match(s.output(), /started from now on/);
+  assert.equal(await on(['ctx'], s.io), 0);
+  assert.match(s.output(), /Already on/);
+  assert.equal(await off(['ctx'], s.io), 0);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], before);
+  assert.equal(await off(['ctx'], s.io), 0);
+  assert.doesNotMatch(s.output(), /SECRET/);
+  assert.deepEqual(fs.readdirSync(s.home).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('--client narrows, and a package name works as the server name', async (t) => {
+  const s = setup(t);
+  const before = s.read(s.claude);
+  const codex = s.read(s.codex);
+  assert.equal(await on(['@upstash/context7-mcp', '--client', 'codex'], s.io), 0);
+  assert.equal(await off(['@upstash/context7-mcp', '--client', 'codex'], s.io), 0);
+  assert.deepEqual(s.read(s.codex), codex);
+  assert.equal(await on(['ctx', '--client', 'codex', '--any-folder'], s.io), 0);
+  assert.match(s.read(s.codex).toString(), /"run", "--any-folder", "--env", "TOKEN", "--env", "API_KEY", "--", "npx",/);
+  assert.deepEqual(s.read(s.claude), before);
+});
+
+test('--dry-run writes nothing', async (t) => {
+  const s = setup(t);
+  const before = s.read(s.claude);
+  assert.equal(await on(['ctx', '--dry-run'], s.io), 0);
+  assert.deepEqual(s.read(s.claude), before);
+  assert.ok(!fs.existsSync(path.join(s.home, '.mcp-carpool')));
+});
+
+test('refuses stateful and remote servers; --force overrides stateful only', async (t) => {
+  const s = setup(t);
+  const before = s.read(s.claude);
+  assert.equal(await on(['browser'], s.io), 1);
+  assert.match(s.output(), /keeps state/);
+  assert.equal(await on(['remote', '--force'], s.io), 1);
+  assert.match(s.output(), /not started once per session/);
+  assert.deepEqual(s.read(s.claude), before);
+  assert.equal(await on(['browser', '--force'], s.io), 0);
+});
+
+test('unsupported TOML is left alone and the manual line holds no argument', async (t) => {
+  const s = setup(t);
+  const before = s.read(s.codex);
+  assert.equal(await on(['table'], s.io), 1);
+  assert.match(s.output(), /by hand[\s\S]*command = "node"/);
+  assert.doesNotMatch(s.output(), /t-mcp|SECRET/);
+  assert.deepEqual(s.read(s.codex), before);
+});
+
+test('a concurrent write is kept and the edit is redone on top of it', async (t) => {
+  const s = setup(t);
+  let writes = 0;
+  s.io.beforeRename = (file) => {
+    if (writes++ === 0) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"numStartups": 12', '"numStartups": 13'));
+  };
+  assert.equal(await on(['multi'], s.io), 0);
+  const json = JSON.parse(s.read(s.claude).toString().slice(1));
+  assert.equal(json.numStartups, 13);
+  assert.equal(json.mcpServers.multi.command, 'node');
+});
+
+test('a symlinked config stays a link', async (t) => {
+  const s = setup(t);
+  const target = path.join(s.dir, 'real.json');
+  fs.renameSync(s.claude, target);
+  try { fs.symlinkSync(target, s.claude, 'file'); } catch { return t.skip('no symlink permission'); }
+  assert.equal(await on(['multi'], s.io), 0);
+  assert.ok(fs.lstatSync(s.claude).isSymbolicLink());
+  assert.match(fs.readFileSync(target, 'utf8'), /mcp-carpool/);
+});
+
+test('unknown name and bad usage', async (t) => {
+  const s = setup(t);
+  assert.equal(await on(['nope'], s.io), 1);
+  assert.equal(await on([], s.io), 2);
+  assert.equal(await off(['ctx', '--force'], s.io), 2);
+});
+
+test('--file, .mcp.json and .cursor/mcp.json: on then off is byte identical', async (t) => {
+  const s = setup(t);
+  const server = '{\n  "mcpServers": {\n    "p": { "command": "npx", "args": ["-y", "p-mcp"], "env": { "K": "SECRET" } }\n  }\n}\n';
+  const files = [path.join(s.dir, '.mcp.json'), path.join(s.dir, '.cursor', 'mcp.json'), path.join(s.home, '.cursor', 'mcp.json')];
+  fs.mkdirSync(path.join(s.dir, '.cursor'));
+  fs.mkdirSync(path.join(s.home, '.cursor'));
+  const texts = [server, server.replace(/\n/g, '\r\n'), server.trimEnd()];
+  files.forEach((f, i) => fs.writeFileSync(f, texts[i]));
+  const contents = () => files.map((f) => fs.readFileSync(f, 'utf8'));
+  for (const [i, file] of files.entries()) {
+    assert.equal(await on(['p', '--file', file], s.io), 0);
+    contents().forEach((text, j) => (j === i ? assert.match(text, /mcp-carpool/) : assert.equal(text, texts[j])));
+    assert.equal(await off(['p', '--file', file], s.io), 0);
+    assert.deepEqual(contents(), texts);
+  }
+});
+
+test('CODEX_HOME: on and off edit the file there', async (t) => {
+  const s = setup(t);
+  const moved = path.join(s.dir, 'cx', 'config.toml');
+  fs.mkdirSync(path.dirname(moved));
+  fs.renameSync(s.codex, moved);
+  s.io.env = { CODEX_HOME: path.dirname(moved) };
+  const before = s.read(moved);
+  assert.equal(await on(['ctx', '--client', 'codex'], s.io), 0);
+  assert.match(s.read(moved).toString(), /mcp-carpool/);
+  assert.equal(await off(['ctx', '--client', 'codex'], s.io), 0);
+  assert.deepEqual(s.read(moved), before);
+});

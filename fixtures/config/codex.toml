@@ -1,0 +1,36 @@
+# my config
+model = "x"
+notes = """
+[mcp_servers.fake]
+command = "no"
+"""
+
+[mcp_servers.ctx]   # docs
+command = "npx" # runner
+args = ["-y", "@upstash/context7-mcp"]
+env_vars = ["TOKEN"]
+startup_timeout_sec = 20
+
+[mcp_servers.ctx.env]
+API_KEY = "SECRET-VALUE-3"
+
+[mcp_servers."quoted name"]
+command = 'C:\bin\q-mcp.exe'
+args = [
+  "--a", # why
+  'b\c',
+]
+env = { K = "SECRET-VALUE-4" }
+
+[mcp_servers.noargs]
+command = "solo-mcp" # keep
+
+[mcp_servers.inline]
+command = """
+weird-mcp"""
+
+[mcp_servers]
+table = { command = "t-mcp", args = [] }
+
+[mcp_servers.remote]
+url = "https://example.com/mcp"

@@ -2,6 +2,7 @@
 const SUB = 'io.modelcontextprotocol/subscriptionId';
 const TASK = 'io.modelcontextprotocol/related-task';
 const LOG_LEVEL = 'io.modelcontextprotocol/logLevel';
+const CAPS = 'io.modelcontextprotocol/clientCapabilities'; // 2026-07-28: sent with every request
 // Errors only a 2026-07-28 server sends; anything else to server/discover means "legacy".
 const MODERN_ERRORS = [-32020, -32021, -32022];
 
@@ -10,6 +11,11 @@ const rpc = (m) => ({ jsonrpc: '2.0', ...m });
 const fail = (id, message) => rpc({ id, error: { code: -32603, message: `mcp-carpool: ${message}` } });
 const stable = (v) => JSON.stringify(v, (_, o) => (o && typeof o === 'object' && !Array.isArray(o)
   ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))) : o));
+const withoutRoots = (params) => {
+  if (!params?._meta?.[CAPS]?.roots) return params;
+  const { roots, ...rest } = params._meta[CAPS];
+  return { ...params, _meta: { ...params._meta, [CAPS]: rest } };
+};
 const withSub = (params, id) => ({ ...params, _meta: { ...params._meta, [SUB]: id } });
 
 export function createMux({ connect, send, drop, anyFolder = false }) {
@@ -39,6 +45,7 @@ export function createMux({ connect, send, drop, anyFolder = false }) {
 
   function request(lane, cid, msg, params = msg.params) {
     const hubId = ++seq;
+    if (anyFolder) params = withoutRoots(params);
     const entry = { cid, id: msg.id, method: msg.method, uri: params?.uri, logs: params?._meta?.[LOG_LEVEL] !== undefined };
     const token = params?._meta?.progressToken;
     if (token !== undefined) {
@@ -192,7 +199,8 @@ export function createMux({ connect, send, drop, anyFolder = false }) {
         return to(asked);
       }
       const entry = lane.reqs.get(params?.requestId);
-      if (entry) to(entry.cid, { ...params, requestId: entry.id });
+      // Of our requests a server may only cancel a listen stream; other ids are its own numbering.
+      if (entry?.method === 'subscriptions/listen') to(entry.cid, { ...params, requestId: entry.id });
     } else if (method === 'notifications/resources/updated') {
       // The updated URI may be a sub-resource of the subscribed one.
       const found = lane.subs.has(params?.uri) ? lane.subs.get(params.uri)

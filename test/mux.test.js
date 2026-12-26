@@ -228,3 +228,29 @@ test('a departed first client does not cause a second initialize; uri matching s
   r.lanes[0].say({ jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri: 'u:/a/b' } });
   assert.equal(r.out[2].length, n + 1);
 });
+
+test("a server's late cancel of its own request never reaches a session; only a listen stream can be cancelled", () => {
+  const r = rig();
+  r.init(1); r.init(2);
+  r.req(1, 7, 'tools/call'); const hub = r.sent().id;
+  const count = () => r.out[1].length + r.out[2].length;
+  const n = count();
+  // The server cancels a request it sent earlier whose id happens to equal one of ours.
+  r.lanes[0].say({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: hub } });
+  assert.equal(count(), n);
+});
+
+test('--any-folder removes the roots capability from 2026-07-28 requests too', () => {
+  const CAPS = 'io.modelcontextprotocol/clientCapabilities';
+  const _meta = { [CAPS]: { roots: {}, sampling: {} } };
+  const r = rig({ anyFolder: true });
+  r.mux.join(1);
+  for (const [id, method] of ['server/discover', 'tools/call', 'subscriptions/listen'].entries()) {
+    r.req(1, id, method, { _meta });
+    assert.deepEqual(r.sent().params._meta[CAPS], { sampling: {} }, method);
+  }
+  const plain = rig();
+  plain.mux.join(1);
+  plain.req(1, 1, 'tools/call', { _meta });
+  assert.deepEqual(plain.sent().params._meta[CAPS], _meta[CAPS]);
+});

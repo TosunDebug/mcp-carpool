@@ -50,7 +50,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return text(args.tag);
     case 'crash': process.stderr.write('fixture: boom\n'); return process.exit(3);
     case 'grandchild': {
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: Boolean(args.detached) });
       return text(child.pid);
     }
     case 'update':

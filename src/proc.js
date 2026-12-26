@@ -8,7 +8,9 @@ const META = /([()\][%!^"`<>&|;, *?])/g;
 
 /** PATH lookup with PATHEXT; the current directory is not searched. */
 export function which(command, cwd, env = process.env) {
-  const exts = extname(command) ? [''] : (env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';');
+  // As given only when it has a dot: npm ships an extensionless sh script next to npx.cmd.
+  const pathExts = (env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';');
+  const exts = extname(command) ? ['', ...pathExts] : pathExts;
   const dirs = /[\\/]/.test(command) ? [''] : (env.PATH || '').split(delimiter).filter(Boolean);
   for (const dir of dirs) {
     for (const ext of exts) {
@@ -28,6 +30,13 @@ function cmdArg(arg) {
 }
 
 export function startServer(command, args, cwd, env) {
+  const child = launch(command, args, cwd, env);
+  // Once the exit is seen the PID may be reused, so stopTree needs to know when that was.
+  child.once('exit', () => { child.exitedMs = Date.now(); });
+  return child;
+}
+
+function launch(command, args, cwd, env) {
   const options = { cwd, env, windowsHide: true, stdio: 'pipe' };
   if (!WIN) return spawn(command, args, { ...options, detached: true }); // own process group
   const file = which(command, cwd, env);
@@ -47,20 +56,31 @@ function processTable() {
   });
 }
 
-// Works even when the root is gone: orphans keep its pid as their parent pid.
-function descendants(table, root, since) {
+// Works even when the root is gone: orphans keep its pid as their parent pid. Its own children were
+// born between `since` and `until` (its exit); later ones belong to whoever got the pid next.
+function descendants(table, root, since, until) {
   const found = new Map();
-  const queue = [[root, since]];
+  const queue = [[root, since, until]];
   while (queue.length) {
-    const [parent, born] = queue.pop();
+    const [parent, born, died] = queue.pop();
     for (const [pid, ppid, ticks] of table) {
-      if (ppid !== parent || ticks < born || found.has(pid) || pid === process.pid) continue;
+      if (ppid !== parent || ticks < born || ticks > died || found.has(pid) || pid === process.pid) continue;
       found.set(pid, ticks);
-      queue.push([pid, ticks]); // a child is never older than its parent: guards against pid reuse
+      queue.push([pid, ticks, Infinity]); // a child is never older than its parent: guards against pid reuse
     }
   }
   return found;
 }
+
+/** What to end, judged on one table. An earlier sighting counts while pid and birth still match. */
+export function victims(table, root, since, until, before = new Map()) {
+  const found = descendants(table, root, since, until);
+  for (const [pid, ticks] of before) if (table.some((p) => p[0] === pid && p[2] === ticks)) found.set(pid, ticks);
+  return found;
+}
+
+const ticksAt = (ms) => ms * 10000 + 621355968000000000;
+const CLOCK_MS = 50; // creation times come from a clock that may lag Date.now() by a timer tick
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const kill = (pid, signal) => { try { process.kill(pid, signal); return true; } catch { return false; } };
@@ -78,13 +98,18 @@ export async function stopTree(child, startedMs, graceMs = 2000) {
     kill(-child.pid, 'SIGKILL');
     return;
   }
-  const since = (startedMs - 2000) * 10000 + 621355968000000000;
-  const before = running() ? descendants(await processTable(), child.pid, since) : new Map();
+  const since = ticksAt(startedMs - CLOCK_MS);
+  // Read after the table is in: an exit seen meanwhile bounds it. An unknown exit time matches nothing.
+  const until = () => (running() ? Infinity : ticksAt(child.exitedMs ?? 0));
+  let before;
+  if (running()) {
+    const table = await processTable();
+    before = victims(table, child.pid, since, until());
+  }
   child.stdin.end();
   await exited();
   const table = await processTable();
-  const victims = descendants(table, child.pid, since);
-  for (const [pid, ticks] of before) if (table.some((p) => p[0] === pid && p[2] === ticks)) victims.set(pid, ticks);
+  const doomed = victims(table, child.pid, since, until(), before);
   if (running()) child.kill();
-  for (const pid of victims.keys()) kill(pid);
+  for (const pid of doomed.keys()) kill(pid);
 }

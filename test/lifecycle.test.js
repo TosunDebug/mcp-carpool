@@ -69,3 +69,14 @@ test('idle: hub and the whole server tree exit, but not before the idle time', a
   await until(() => ![hub, pid, grandchild].some(alive), 'tree gone');
 });
 
+
+// Windows only: elsewhere a detached grandchild leaves the process group on purpose.
+test('a crashed server\'s orphan is still ended', { skip: process.platform !== 'win32' }, async (t) => {
+  const box = sandbox(t);
+  const a = await ready(box);
+  await box.info(a);
+  const orphan = await a.tool('grandchild', { detached: true });
+  box.pids.add(orphan);
+  a.write({ id: 9, method: 'tools/call', params: { name: 'crash' } });
+  await until(() => a.code !== undefined && !alive(orphan), 'orphan gone');
+});

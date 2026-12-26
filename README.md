@@ -148,6 +148,8 @@ It handles MCP versions with the `initialize` handshake and version 2026-07-28, 
 - If a server supports MCP tasks, sessions that share it can list each other's tasks.
 - What the server writes to stderr goes to all connected sessions.
 - A server that leaves its input unread for 60 seconds while messages are waiting is treated as stuck and ended.
+- On Windows, a process that a server started on its own can stay behind if the process between it and the server command (for example under `npx`) has already exited.
+- If a server's processes cannot all be ended, the reason is written to `~/.mcp-carpool/hub.log`.
 - If the shared server crashes, every session using it loses it, and has to reconnect.
 - A server that asks the client something (sampling, elicitation) gets an answer only while the hub can tell which session it is about. If the session that caused the question has just closed, the question can reach another session that is waiting for an answer.
 - Entries that use Cursor's `envFile` are refused, and so are some less common TOML forms. You then see the lines to write yourself.

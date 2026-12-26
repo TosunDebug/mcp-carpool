@@ -148,6 +148,8 @@ Son oturum ayrıldıktan 60 saniye sonra hub sunucuyu kapatır. Kurulacak bir se
 - Sunucu MCP görevlerini destekliyorsa, onu paylaşan oturumlar birbirinin görevlerini listeleyebilir.
 - Sunucunun stderr çıktısı bağlı bütün oturumlara gider.
 - Bekleyen mesaj varken girdisini 60 saniye okumayan sunucu takılmış sayılır ve kapatılır.
+- Windows'ta sunucunun kendi başlattığı bir süreç, onunla sunucu komutu arasındaki süreç (örneğin `npx` altında) çoktan kapanmışsa geride kalabilir.
+- Sunucunun süreçlerinin tümü kapatılamazsa nedeni `~/.mcp-carpool/hub.log` dosyasına yazılır.
 - Paylaşılan sunucu çökerse onu kullanan bütün oturumlar bağlantıyı kaybeder ve yeniden bağlanmak zorundadır.
 - İstemciye soru soran sunucu (sampling, elicitation), hub sorunun hangi oturumla ilgili olduğunu bilebildiği sürece yanıt alır. Soruya yol açan oturum tam o sırada kapandıysa soru, yanıt bekleyen başka bir oturuma ulaşabilir.
 - Cursor'un `envFile` alanını kullanan girdiler ve bazı seyrek TOML yazımları reddedilir. Bu durumda elle yazacağın satırlar gösterilir.

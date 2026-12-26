@@ -13,6 +13,16 @@ See what is running now:
 npx github:TosunDebug/mcp-carpool
 ```
 
+Part of the output on a real computer:
+
+```text
+SERVER                            COPIES  MEMORY   OLDEST  STATUS
+serena                            15      1.4 GB   1d 14h  keeps state
+@playwright/mcp                   7       711 MB   1d 14h  keeps state
+@modelcontextprotocol/server-pdf  3       522 MB   1d 16h  not known to keep state
+@upstash/context7-mcp             2       118 MB   9h 13m  not known to keep state
+```
+
 This only reads the process list and your agent config files. It changes nothing and stops nothing. Requires Node 20 or newer. Works on Windows, macOS and Linux.
 
 ## Share a server
@@ -65,7 +75,7 @@ Medians of 6 rounds (5 with one client) on Windows 11 with Node 24, private memo
 
 Share servers that answer questions and forget: documentation, search, read-only APIs.
 
-Do not share servers that remember what the last caller did, such as an open browser page, an active project or a running shell. Two sessions would steer the same browser. `on` refuses the ones it recognizes (Playwright, Puppeteer, Chrome DevTools, Selenium, Serena, Blender, Desktop Commander, Sequential Thinking). It recognizes them by name, so it cannot catch every one. If you do not know whether a server keeps state, leave it alone.
+Do not share servers that remember what the last caller did, such as an open browser page, an active project or a running shell. Two sessions would steer the same browser. `on` refuses the ones it recognizes by name: browser automation, file system servers, shells and REPLs, Serena, Blender, Desktop Commander, Sequential Thinking. It cannot catch every one. If you do not know whether a server keeps state, leave it alone.
 
 If your server can already run over HTTP, connecting every client to that one address does the same job without mcp-carpool.
 
@@ -76,13 +86,15 @@ Two sessions share a process only if all of these are the same:
 - the command and its arguments
 - the folder the session runs in
 - the values of the variables listed under `env` for that server
-- the protocol version and client capabilities the agent sends when it connects
+- the protocol version and client capabilities the agent sends when it connects (from MCP 2026-07-28 on, these come with every request, so they no longer matter here)
 
 So one project does not get another project's server. If a server does not care about the folder, share it across folders too:
 
 ```sh
 npx github:TosunDebug/mcp-carpool on context7 --any-folder
 ```
+
+If the server is already shared, run `off` first.
 
 The server then runs in the folder of the session that started it, and it is not told about any session's workspace folders.
 
@@ -101,12 +113,14 @@ Variables that are not listed under `env` come from the session that started the
 | --- | --- |
 | `--dry-run` | `on`, `off`: show what would change, write nothing |
 | `--client <claude\|cursor\|codex>` | `on`, `off`: only this client's config |
-| `--file <path>` | `on`, `off`: only this config file |
+| `--file <path>` | `on`, `off`: only this config file. `on` needs it for project files |
 | `--any-folder` | `on`, `run`: share across folders |
 | `--force` | `on`: share a server that is known to keep state |
 | `--env <NAME>` | `run`: keep sessions with different values of this variable apart |
 
 Config files it knows: `~/.claude.json` (user and per project), `.mcp.json`, `~/.cursor/mcp.json`, `.cursor/mcp.json` and `~/.codex/config.toml`. The project files are looked for in the current folder. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honored. Servers that come from a Claude Code plugin are listed, but `on` cannot change them.
+
+`.mcp.json` and `.cursor/mcp.json` are usually committed, and a shared entry contains a path on your computer. `on` therefore leaves them alone unless you name the file with `--file`. Do not commit the result.
 
 ## How it works
 
@@ -129,10 +143,15 @@ It handles MCP versions with the `initialize` handshake and version 2026-07-28, 
 ## Limits
 
 - Logging level is one setting per server process. If one session changes it, it changes for all of them.
+- With older protocol versions, a log message that cannot be matched to one request goes to every connected session.
+- If the server asks for the workspace folders, one of the sessions in that folder answers for all. Folders you add later in one session may not reach the server.
+- If a server supports MCP tasks, sessions that share it can list each other's tasks.
 - What the server writes to stderr goes to all connected sessions.
+- A server that leaves its input unread for 60 seconds while messages are waiting is treated as stuck and ended.
 - If the shared server crashes, every session using it loses it, and has to reconnect.
 - A server that asks the client something (sampling, elicitation) gets an answer only while the hub can tell which session it is about. If the session that caused the question has just closed, the question can reach another session that is waiting for an answer.
 - Entries that use Cursor's `envFile` are refused, and so are some less common TOML forms. You then see the lines to write yourself.
+- `node` must be on the PATH your agent uses.
 - After an update, run `off` and `on` again to move an entry to the new version.
 
 To remove everything, run `off` for each shared server, close your sessions and delete `~/.mcp-carpool`.

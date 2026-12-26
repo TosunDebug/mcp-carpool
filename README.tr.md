@@ -13,6 +13,16 @@ Claude Code, Codex veya Cursor'un her oturumu, yerel MCP sunucularının her bir
 npx github:TosunDebug/mcp-carpool
 ```
 
+Gerçek bir bilgisayardaki çıktının bir bölümü:
+
+```text
+SERVER                            COPIES  MEMORY   OLDEST  STATUS
+serena                            15      1.4 GB   1d 14h  keeps state
+@playwright/mcp                   7       711 MB   1d 14h  keeps state
+@modelcontextprotocol/server-pdf  3       522 MB   1d 16h  not known to keep state
+@upstash/context7-mcp             2       118 MB   9h 13m  not known to keep state
+```
+
 Bu komut yalnız süreç listesini ve ajan ayar dosyalarını okur. Hiçbir şeyi değiştirmez, hiçbir şeyi kapatmaz. Node 20 veya üstü gerekir. Windows, macOS ve Linux'ta çalışır.
 
 ## Bir sunucuyu paylaş
@@ -65,7 +75,7 @@ Değerler Windows 11 ve Node 24 üzerinde 6 turun ortancasıdır (tek istemcide 
 
 Yanıt verip unutan sunucuları paylaş: belge, arama, salt okunur API'ler.
 
-Önceki çağıranın ne yaptığını hatırlayan sunucuları paylaşma: açık bir tarayıcı sayfası, etkin bir proje veya çalışan bir kabuk gibi. İki oturum aynı tarayıcıyı yönetmeye kalkar. `on`, tanıdıklarını reddeder (Playwright, Puppeteer, Chrome DevTools, Selenium, Serena, Blender, Desktop Commander, Sequential Thinking). Onları adından tanıdığı için hepsini yakalayamaz. Bir sunucunun durum tutup tutmadığını bilmiyorsan dokunma.
+Önceki çağıranın ne yaptığını hatırlayan sunucuları paylaşma: açık bir tarayıcı sayfası, etkin bir proje veya çalışan bir kabuk gibi. İki oturum aynı tarayıcıyı yönetmeye kalkar. `on`, adından tanıdıklarını reddeder: tarayıcı otomasyonu, dosya sistemi sunucuları, kabuklar ve REPL'ler, Serena, Blender, Desktop Commander, Sequential Thinking. Hepsini yakalayamaz. Bir sunucunun durum tutup tutmadığını bilmiyorsan dokunma.
 
 Sunucun zaten HTTP üzerinden çalışabiliyorsa, bütün istemcileri o tek adrese bağlamak mcp-carpool olmadan aynı işi görür.
 
@@ -76,13 +86,15 @@ Sunucun zaten HTTP üzerinden çalışabiliyorsa, bütün istemcileri o tek adre
 - komut ve argümanları
 - oturumun çalıştığı klasör
 - o sunucunun `env` bölümünde yazılı değişkenlerin değerleri
-- ajanın bağlanırken gönderdiği protokol sürümü ve istemci yetenekleri
+- ajanın bağlanırken gönderdiği protokol sürümü ve istemci yetenekleri (MCP 2026-07-28'den itibaren bunlar her istekle geldiği için burada artık önemli değildir)
 
 Yani bir proje başka bir projenin sunucusuna bağlanmaz. Sunucu için klasör önemli değilse klasörler arasında da paylaş:
 
 ```sh
 npx github:TosunDebug/mcp-carpool on context7 --any-folder
 ```
+
+Sunucu zaten paylaşımdaysa önce `off` çalıştır.
 
 Sunucu o zaman onu ilk başlatan oturumun klasöründe çalışır ve hiçbir oturumun çalışma klasörleri ona bildirilmez.
 
@@ -101,12 +113,14 @@ Sunucu o zaman onu ilk başlatan oturumun klasöründe çalışır ve hiçbir ot
 | --- | --- |
 | `--dry-run` | `on`, `off`: ne değişeceğini gösterir, hiçbir şey yazmaz |
 | `--client <claude\|cursor\|codex>` | `on`, `off`: yalnız bu istemcinin ayarları |
-| `--file <yol>` | `on`, `off`: yalnız bu ayar dosyası |
+| `--file <yol>` | `on`, `off`: yalnız bu ayar dosyası. Proje dosyalarında `on` için gereklidir |
 | `--any-folder` | `on`, `run`: klasörler arasında paylaşır |
 | `--force` | `on`: durum tuttuğu bilinen sunucuyu da paylaşır |
 | `--env <AD>` | `run`: bu değişkenin değeri farklı olan oturumları ayrı tutar |
 
 Bildiği ayar dosyaları: `~/.claude.json` (kullanıcı ve proje bazında), `.mcp.json`, `~/.cursor/mcp.json`, `.cursor/mcp.json` ve `~/.codex/config.toml`. Proje dosyaları bulunduğun klasörde aranır. `CLAUDE_CONFIG_DIR` ve `CODEX_HOME` dikkate alınır. Claude Code eklentisinden gelen sunucular listelenir, ama `on` onları değiştiremez.
+
+`.mcp.json` ve `.cursor/mcp.json` çoğu zaman depoya commit edilir, paylaşılan girdi ise bilgisayarındaki bir yolu içerir. Bu yüzden `on`, dosyayı `--file` ile belirtmediğin sürece onlara dokunmaz. Sonucu commit etme.
 
 ## Nasıl çalışır
 
@@ -129,10 +143,15 @@ Son oturum ayrıldıktan 60 saniye sonra hub sunucuyu kapatır. Kurulacak bir se
 ## Sınırlar
 
 - Günlük düzeyi sunucu süreci başına tek ayardır. Bir oturum değiştirirse hepsi için değişir.
+- Eski protokol sürümlerinde, tek bir isteğe bağlanamayan günlük mesajı bağlı bütün oturumlara gider.
+- Sunucu çalışma klasörlerini sorarsa o klasördeki oturumlardan biri hepsi adına yanıt verir. Sonradan bir oturumda eklediğin klasörler sunucuya ulaşmayabilir.
+- Sunucu MCP görevlerini destekliyorsa, onu paylaşan oturumlar birbirinin görevlerini listeleyebilir.
 - Sunucunun stderr çıktısı bağlı bütün oturumlara gider.
+- Bekleyen mesaj varken girdisini 60 saniye okumayan sunucu takılmış sayılır ve kapatılır.
 - Paylaşılan sunucu çökerse onu kullanan bütün oturumlar bağlantıyı kaybeder ve yeniden bağlanmak zorundadır.
 - İstemciye soru soran sunucu (sampling, elicitation), hub sorunun hangi oturumla ilgili olduğunu bilebildiği sürece yanıt alır. Soruya yol açan oturum tam o sırada kapandıysa soru, yanıt bekleyen başka bir oturuma ulaşabilir.
 - Cursor'un `envFile` alanını kullanan girdiler ve bazı seyrek TOML yazımları reddedilir. Bu durumda elle yazacağın satırlar gösterilir.
+- `node`, ajanının kullandığı PATH üzerinde olmalıdır.
 - Güncellemeden sonra bir girdiyi yeni sürüme geçirmek için `off`, ardından `on` çalıştır.
 
 Her şeyi kaldırmak için paylaşılan her sunucuda `off` çalıştır, oturumlarını kapat ve `~/.mcp-carpool` klasörünü sil.

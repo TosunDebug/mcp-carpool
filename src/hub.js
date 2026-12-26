@@ -1,8 +1,9 @@
 // One detached process per shared server command. Started through a launcher that exits at once,
 // so killing a client's process tree does not reach it.
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_LINE, address, handshake, home, hubKey, loadKey, readLines } from './link.js';
 import { createMux } from './mux.js';
@@ -88,7 +89,7 @@ async function serve() {
         arm();
       };
       const stop = () => {
-        const job = stopTree(child, started).catch(() => {}).finally(() => stopping.delete(job));
+        const job = stopTree(child, started).catch((e) => report(e.message)).finally(() => stopping.delete(job));
         stopping.add(job);
       };
       lanes++;
@@ -135,6 +136,12 @@ async function serve() {
       };
     },
   });
+
+  // Nobody may be connected any more, and the hub has no output of its own.
+  function report(message) {
+    for (const cid of clients.keys()) frame(cid, `e${JSON.stringify(`mcp-carpool: ${message}\n`)}`);
+    try { appendFileSync(join(home(), 'hub.log'), `${new Date().toISOString()} ${message}\n`); } catch {}
+  }
 
   function resume(stdin) {
     clearTimeout(paused.get(stdin));

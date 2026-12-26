@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { POWERSHELL } from './proc.js';
+import { POWERSHELL, powershellArgs } from './proc.js';
 import { identify, looksLikeMcp, carpoolRole, tokenize, baseName } from './servers.js';
 
 const WINDOWS_QUERY = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,PrivatePageCount,@{n='Created';e={if($_.CreationDate){$_.CreationDate.ToUniversalTime().ToString('o')}}} | ConvertTo-Json -Compress";
@@ -37,7 +37,7 @@ const ps = () => ['/bin', '/usr/bin', ...(process.env.PATH ?? '').split(delimite
 export function listProcesses(platform) {
   const options = { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] };
   return platform === 'win32'
-    ? parseWindows(execFileSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_QUERY], options))
+    ? parseWindows(execFileSync(POWERSHELL, powershellArgs(WINDOWS_QUERY), options))
     : parsePs(execFileSync(ps(), ['-A', '-ww', '-o', 'pid=,ppid=,rss=,etime=,args='], options), Date.now());
 }
 

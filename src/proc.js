@@ -4,7 +4,11 @@ import { existsSync, statSync } from 'node:fs';
 import { delimiter, extname, join, resolve } from 'node:path';
 
 const WIN = process.platform === 'win32';
-export const POWERSHELL = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const SYSTEM32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+export const POWERSHELL = join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+// Only the system's own modules. Codex passes no PSModulePath, and searching the default one for
+// Get-CimInstance can then take longer than the time limit.
+export const powershellArgs = (script) => ['-NoProfile', '-NonInteractive', '-Command', `$env:PSModulePath = "$PSHOME\\Modules"; ${script}`];
 const META = /([()\][%!^"`<>&|;, *?])/g;
 
 /** PATH lookup with PATHEXT; the current directory is not searched. */
@@ -48,14 +52,29 @@ function launch(command, args, cwd, env) {
   return spawn(env.ComSpec || join(env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true });
 }
 
-// [pid, parent pid, creation time in .NET ticks]
-function processTable() {
+// [pid, parent pid, creation time in .NET ticks]; null when the list could not be read, which is
+// not the same as "no children". A readable list always has this process in it.
+export function processTable() {
   const script = 'Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { "{0} {1} {2}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks } }';
   return new Promise((done) => {
-    execFile(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 30000, maxBuffer: 1e7 },
-      (err, out) => done(err ? [] : out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number))));
+    execFile(POWERSHELL, powershellArgs(script), { windowsHide: true, timeout: 30000, maxBuffer: 1e7 },
+      (err, out) => {
+        const rows = err ? [] : out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number));
+        done(rows.some(([pid]) => pid === process.pid) ? rows : null);
+      });
   });
 }
+
+// The fallback without a list. Only for a root that still runs: we hold it, so its PID is not reused.
+const taskkill = (pid) => new Promise((done) => {
+  execFile(join(SYSTEM32, 'taskkill.exe'), ['/T', '/F', '/PID', String(pid)], { windowsHide: true, timeout: 30000 }, (err, out, errors) => {
+    if (!err) return done(true);
+    // It also fails for a root that was already exiting because its child had just been ended, so
+    // ask the processes it names (the first number on each line, in any language).
+    const named = errors.split('\n').flatMap((line) => line.match(/\d+/) ?? []).map(Number);
+    setTimeout(() => done(out.length > 0 && named.length > 0 && !named.some((id) => kill(id, 0))), 500);
+  });
+});
 
 // Works even when the root is gone: orphans keep its pid as their parent pid. Its own children were
 // born between `since` and `until` (its exit); later ones belong to whoever got the pid next.
@@ -86,8 +105,8 @@ const CLOCK_MS = 50; // creation times come from a clock that may lag Date.now()
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const kill = (pid, signal) => { try { process.kill(pid, signal); return true; } catch { return false; } };
 
-/** Closes stdin, gives the server a moment, then ends everything it started. */
-export async function stopTree(child, startedMs, graceMs = 2000) {
+/** Closes stdin, gives the server a moment, then ends everything it started. Rejects when it cannot tell what that was. */
+export async function stopTree(child, startedMs, graceMs = 2000, readTable = processTable) {
   if (!child.pid) return;
   const running = () => child.exitCode === null && child.signalCode === null;
   const exited = () => (running() ? Promise.race([new Promise((done) => child.once('exit', done)), sleep(graceMs)]) : null);
@@ -103,14 +122,20 @@ export async function stopTree(child, startedMs, graceMs = 2000) {
   // Read after the table is in: an exit seen meanwhile bounds it. An unknown exit time matches nothing.
   const until = () => (running() ? Infinity : ticksAt(child.exitedMs ?? 0));
   let before;
+  let ended = false;
   if (running()) {
-    const table = await processTable();
-    before = victims(table, child.pid, since, until());
+    const table = await readTable();
+    if (table) before = victims(table, child.pid, since, until());
+    // Closing stdin could end a link of a tree nobody has seen and hide what is below it.
+    else if (running()) ended = await taskkill(child.pid);
   }
   child.stdin.end();
   await exited();
-  const table = await processTable();
-  const doomed = victims(table, child.pid, since, until(), before);
+  let table = await readTable();
+  if (!table && !running()) table = await readTable(); // nothing but the list can find orphans
+  if (!table && running()) ended = await taskkill(child.pid);
+  const doomed = table ? victims(table, child.pid, since, until(), before) : new Map();
   if (running()) child.kill();
   for (const pid of doomed.keys()) kill(pid);
+  if (!table && !ended) throw new Error(`could not end every process of server (pid ${child.pid}): the process list could not be read`);
 }

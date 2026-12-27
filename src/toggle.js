@@ -1,6 +1,7 @@
 // `on` routes one config entry through the shim; `off` puts the original command and args back.
 import fs from 'node:fs';
 import os from 'node:os';
+import { VERSION } from './link.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
@@ -161,7 +162,7 @@ async function toggle(mode, argv, io) {
     complain(`${matches.length ? 'Skipped' : 'Refused'}: ${label(e)}: the file is shared with your team, and "on" would write a path that only works on this computer.`);
     const flags = `${options.force ? ' --force' : ''}${options['any-folder'] ? ' --any-folder' : ''}`;
     complain(SAFE_NAME.test(e.name)
-      ? `  To change it anyway: npx github:TosunDebug/mcp-carpool on ${e.name} --file ${relative(e)}${flags}`
+      ? `  To change it anyway: npx mcp-carpool@${VERSION} on ${e.name} --file ${relative(e)}${flags}`
       : `  To change it anyway, add --file ${relative(e)} to your command.`);
   }
 

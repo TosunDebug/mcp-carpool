@@ -1,9 +1,12 @@
 import { test } from 'node:test';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BIN, SERVER, sandbox, until } from './helpers.js';
+
+const { version } = createRequire(import.meta.url)('../package.json');
 
 const ready = async (box, ...args) => {
   const client = box.client(...args);
@@ -140,5 +143,5 @@ test('command line: usage errors exit 2 and keep stdout clean', () => {
     assert.equal(out.stdout, '');
     assert.match(out.stderr, args[0] === 'run' ? /Usage: mcp-carpool run/ : /mcp-carpool run /);
   }
-  assert.equal(spawnSync(process.execPath, [BIN, '--version'], { encoding: 'utf8', windowsHide: true }).stdout, '0.1.0\n');
+  assert.equal(spawnSync(process.execPath, [BIN, '--version'], { encoding: 'utf8', windowsHide: true }).stdout, `${version}\n`);
 });

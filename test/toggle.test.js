@@ -1,9 +1,12 @@
 import { test } from 'node:test';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { on, off } from '../src/toggle.js';
+
+const { version } = createRequire(import.meta.url)('../package.json');
 
 const fixture = (f) => fs.readFileSync(new URL(`../fixtures/config/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -158,7 +161,7 @@ test('on changes a project file only when --file names it; off works without', a
   for (const f of files) fs.writeFileSync(f, PROJECT);
   assert.equal(await on(['p'], s.io), 1);
   assert.match(s.output(), /shared with your team/);
-  assert.match(s.output(), /npx github:TosunDebug\/mcp-carpool on p --file \.mcp\.json\n/);
+  assert.ok(s.output().includes(`npx mcp-carpool@${version} on p --file .mcp.json\n`));
   assert.match(s.output(), /on p --file \.cursor\/mcp\.json\n/);
   assert.doesNotMatch(s.output(), /Turned on|Do not commit/);
   for (const f of files) assert.equal(fs.readFileSync(f, 'utf8'), PROJECT);

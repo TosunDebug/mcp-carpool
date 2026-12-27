@@ -1,5 +1,7 @@
 # mcp-carpool
 
+[![npm](https://img.shields.io/npm/v/mcp-carpool)](https://www.npmjs.com/package/mcp-carpool)
+
 [![CI](https://github.com/TosunDebug/mcp-carpool/actions/workflows/ci.yml/badge.svg)](https://github.com/TosunDebug/mcp-carpool/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -10,7 +12,7 @@ English | [Türkçe](README.tr.md)
 See what is running now:
 
 ```sh
-npx github:TosunDebug/mcp-carpool
+npx mcp-carpool
 ```
 
 Part of the output on a real computer:
@@ -30,7 +32,7 @@ This only reads the process list and your agent config files. It changes nothing
 Use the name the server has in your config:
 
 ```sh
-npx github:TosunDebug/mcp-carpool on context7
+npx mcp-carpool on context7
 ```
 
 Sessions you start from now on share one `context7`. Sessions that are already open keep their own copy until you close them.
@@ -38,7 +40,7 @@ Sessions you start from now on share one `context7`. Sessions that are already o
 To undo it:
 
 ```sh
-npx github:TosunDebug/mcp-carpool off context7
+npx mcp-carpool off context7
 ```
 
 `off` puts your original command back. If nothing else edited that entry in between, the file is byte for byte what it was.
@@ -91,7 +93,7 @@ Two sessions share a process only if all of these are the same:
 So one project does not get another project's server. If a server does not care about the folder, share it across folders too:
 
 ```sh
-npx github:TosunDebug/mcp-carpool on context7 --any-folder
+npx mcp-carpool on context7 --any-folder
 ```
 
 If the server is already shared, run `off` first.

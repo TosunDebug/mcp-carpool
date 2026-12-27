@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { VERSION } from './link.js';
 import { locations, readConfig, parseEntries } from './clients.js';
 import { identify, keepsState, carpoolRole, SAFE_NAME } from './servers.js';
 import { listProcesses, group } from './processes.js';
@@ -46,7 +47,7 @@ export function report(processes, configured, now, platform, own = configured) {
     totalCopies: rows.reduce((n, r) => n + r.copies, 0),
     totalMemoryBytes: rows.reduce((n, r) => n + r.memoryBytes, 0),
     estimatedSavingBytes: rows.reduce((n, r) => n + r.estimatedSavingBytes, 0),
-    suggestion: best ? `npx github:TosunDebug/mcp-carpool on ${best.target}` : null,
+    suggestion: best ? `npx mcp-carpool@${VERSION} on ${best.target}` : null,
   };
 }
 

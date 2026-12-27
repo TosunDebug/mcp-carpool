@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +7,8 @@ import path from 'node:path';
 import { scan, report } from '../src/scan.js';
 import { group, parsePs, parseWindows } from '../src/processes.js';
 import { identify, tokenize, keepsState } from '../src/servers.js';
+
+const { version } = createRequire(import.meta.url)('../package.json');
 
 const MB = 1024 * 1024;
 const p = (pid, ppid, name, command, memory = 10, started = pid) => ({ pid, ppid, name, command, memory: memory * MB, started });
@@ -76,7 +79,7 @@ test('report: status, estimate and suggestion', () => {
     new Map([['@upstash/context7-mcp', 'ctx'], ['blender-mcp', 'blender']]), 100_000, 'win32');
   assert.deepEqual(data.servers.map((s) => s.status), ['not known to keep state', 'keeps state']);
   assert.equal(data.estimatedSavingBytes, (340 - 170 - 40) * MB);
-  assert.equal(data.suggestion, 'npx github:TosunDebug/mcp-carpool on ctx');
+  assert.equal(data.suggestion, `npx mcp-carpool@${version} on ctx`);
 });
 
 test('ps and CIM output are parsed', () => {
@@ -155,7 +158,7 @@ test('the wording promises nothing, and only plain names from user files are sug
 
   write(path.join(home, '.claude.json'), 'ctx');
   out = await run(); // the user file's name wins over the project file's
-  assert.match(out, /If ctx does not keep anything between calls, try: npx github:TosunDebug\/mcp-carpool on ctx\n/);
+  assert.ok(out.includes(`If ctx does not keep anything between calls, try: npx mcp-carpool@${version} on ctx\n`));
 
   for (const name of ['a b', 'x;rm', '$(x)', '-x', 'x\u001b[2J', 'x\n']) {
     write(path.join(home, '.claude.json'), name);

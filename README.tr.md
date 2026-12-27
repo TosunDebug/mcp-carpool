@@ -1,5 +1,7 @@
 # mcp-carpool
 
+[![npm](https://img.shields.io/npm/v/mcp-carpool)](https://www.npmjs.com/package/mcp-carpool)
+
 [![CI](https://github.com/TosunDebug/mcp-carpool/actions/workflows/ci.yml/badge.svg)](https://github.com/TosunDebug/mcp-carpool/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -10,7 +12,7 @@ Claude Code, Codex veya Cursor'un her oturumu, yerel MCP sunucularının her bir
 Şu anda ne çalıştığını gör:
 
 ```sh
-npx github:TosunDebug/mcp-carpool
+npx mcp-carpool
 ```
 
 Gerçek bir bilgisayardaki çıktının bir bölümü:
@@ -30,7 +32,7 @@ Bu komut yalnız süreç listesini ve ajan ayar dosyalarını okur. Hiçbir şey
 Sunucunun ayar dosyandaki adını kullan:
 
 ```sh
-npx github:TosunDebug/mcp-carpool on context7
+npx mcp-carpool on context7
 ```
 
 Bundan sonra açtığın oturumlar tek bir `context7` kullanır. Zaten açık olan oturumlar, sen kapatana kadar kendi kopyasını kullanmayı sürdürür.
@@ -38,7 +40,7 @@ Bundan sonra açtığın oturumlar tek bir `context7` kullanır. Zaten açık ol
 Geri almak için:
 
 ```sh
-npx github:TosunDebug/mcp-carpool off context7
+npx mcp-carpool off context7
 ```
 
 `off` özgün komutunu geri koyar. Arada o girdiyi başka bir şey değiştirmediyse dosya bayt bayt eski hâline döner.
@@ -91,7 +93,7 @@ Sunucun zaten HTTP üzerinden çalışabiliyorsa, bütün istemcileri o tek adre
 Yani bir proje başka bir projenin sunucusuna bağlanmaz. Sunucu için klasör önemli değilse klasörler arasında da paylaş:
 
 ```sh
-npx github:TosunDebug/mcp-carpool on context7 --any-folder
+npx mcp-carpool on context7 --any-folder
 ```
 
 Sunucu zaten paylaşımdaysa önce `off` çalıştır.

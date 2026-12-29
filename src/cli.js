@@ -5,13 +5,15 @@ const HELP = `mcp-carpool: share one MCP server process between agent sessions.
 
   mcp-carpool [--json]     show MCP server copies and their memory (read-only)
   mcp-carpool on <server>  route a configured server through the shared process
+  mcp-carpool on <server> --refresh  update an existing shim, preserving its flags
   mcp-carpool off <server> put its original command back
   mcp-carpool run [--env NAME]... [--any-folder] -- <command> [args...]
                            what "on" writes into the config
   mcp-carpool --help | --version
 
 on and off take --client claude|cursor|codex, --file <path> and --dry-run.
-on also takes --force (servers that keep state) and --any-folder.
+on also takes --force (servers that keep state), --any-folder,
+and repeatable --env NAME (group by inherited variable).
 `;
 
 const io = { stdout: process.stdout, stderr: process.stderr };

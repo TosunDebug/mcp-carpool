@@ -240,3 +240,76 @@ test('--file matches a path written in another letter case', { skip: process.pla
   const s = setup(t);
   assert.equal(await on(['multi', '--file', s.claude.toUpperCase()], s.io), 0);
 });
+
+test('on --env adds inherited isolation names in JSON and TOML and restores both exactly', async (t) => {
+  const s = setup(t);
+  const originals = [s.read(s.claude), s.read(s.codex)];
+  s.io.env.REGION = 'value-must-stay-private';
+  const args = ['ctx', '--env', 'REGION', '--env', 'OTHER', '--env', 'REGION'];
+  assert.equal(await on([...args, '--dry-run'], s.io), 0, s.output());
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], originals);
+  assert.equal(fs.existsSync(s.installed), false);
+  assert.equal(await on(args, s.io), 0);
+  const user = JSON.parse(s.read(s.claude).toString().slice(1)).mcpServers.ctx;
+  assert.deepEqual(user.args.slice(2, user.args.indexOf('--')), ['--env', 'API_KEY', '--env', 'OTHER', '--env', 'REGION']);
+  assert.match(s.read(s.codex).toString(), /"--env", "TOKEN", "--env", "API_KEY", "--env", "REGION", "--env", "OTHER", "--"/);
+  const after = [s.read(s.claude), s.read(s.codex)];
+  assert.equal(await on(args, s.io), 0);
+  assert.equal(await on(['ctx', '--env', 'NEW_SCOPE'], s.io), 1);
+  assert.match(s.output(), /Already on without --env/);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], after);
+  assert.doesNotMatch(s.output() + after.join(''), /value-must-stay-private/);
+  assert.equal(await off(['ctx'], s.io), 0);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], originals);
+});
+
+test('invalid on --env names fail before installation without echoing assignments', async (t) => {
+  const s = setup(t);
+  const before = s.read(s.claude);
+  for (const name of ['KEY=value-must-stay-private', '9A', 'two words', '', 'A\n', '--']) {
+    assert.equal(await on(['ctx', '--env=' + name], s.io), 2);
+  }
+  assert.doesNotMatch(s.output(), /value-must-stay-private/);
+  assert.deepEqual(s.read(s.claude), before);
+  assert.equal(fs.existsSync(s.installed), false);
+});
+
+test('on --refresh updates only the installed path, preserves scopes, and off restores the original bytes', async (t) => {
+  const s = setup(t);
+  const originals = [s.read(s.claude), s.read(s.codex)];
+  const args = ['ctx', '--refresh'];
+  assert.equal(await on(args, s.io), 1);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], originals);
+  assert.equal(await on(['ctx', '--any-folder', '--env', 'REGION'], s.io), 0);
+  const before = [s.read(s.claude), s.read(s.codex)];
+  const pkg = path.join(s.io.root, 'package.json');
+  fs.writeFileSync(pkg, fs.readFileSync(pkg, 'utf8').replace('9.9.9', '10.0.0'));
+  const dest = path.join(s.home, '.mcp-carpool', '10.0.0', 'bin', 'mcp-carpool.js');
+  for (const option of ['--any-folder', '--force', '--env=REGION']) {
+    assert.equal(await on([...args, option], s.io), 2);
+  }
+  assert.equal(await on([...args, '--dry-run'], s.io), 0);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], before);
+  assert.equal(fs.existsSync(dest), false);
+  assert.equal(await on(args, s.io), 0);
+  assert.equal(fs.existsSync(dest), true);
+  const after = before.map((b) => Buffer.from(b.toString().replaceAll('9.9.9', '10.0.0')));
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], after);
+  assert.equal(await on(args, s.io), 0);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], after);
+  assert.equal(await off(['ctx'], s.io), 0);
+  assert.deepEqual([s.read(s.claude), s.read(s.codex)], originals);
+});
+
+test('refresh repairs an incomplete installation of the same version without rewriting the config', async (t) => {
+  const s = setup(t);
+  assert.equal(await on(['ctx'], s.io), 0);
+  const original = s.read(s.codex);
+  const missing = path.join(s.installed, 'src', 'a.js');
+  fs.unlinkSync(missing);
+  assert.equal(await on(['ctx', '--refresh', '--dry-run'], s.io), 0);
+  assert.equal(fs.existsSync(missing), false);
+  assert.equal(await on(['ctx', '--refresh'], s.io), 0);
+  assert.equal(fs.existsSync(missing), true);
+  assert.deepEqual(s.read(s.codex), original);
+});

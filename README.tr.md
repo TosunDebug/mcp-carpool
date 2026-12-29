@@ -100,7 +100,7 @@ Sunucu zaten paylaşımdaysa önce `off` çalıştır.
 
 Sunucu o zaman onu ilk başlatan oturumun klasöründe çalışır ve hiçbir oturumun çalışma klasörleri ona bildirilmez.
 
-`env` altında yazılı olmayan değişkenler, sunucuyu ilk başlatan oturumdan gelir.
+Örneğin `mcp-carpool on docs --env REGION --env PROFILE` komutu, ayar dosyasında tanımlı olmasalar bile bu değişkenlerden biri farklıysa oturumları ayrı tutar. Yalnızca adları yazın. Değerleri komuta eklemeyin. Paylaşım zaten açıksa önce `off` kullanın ve sonra istediğiniz tüm seçeneklerle yeniden açın. Bu adlar dışında ayarda belirtilmemiş değişkenler ilk oturumdan gelir.
 
 ## Komutlar
 
@@ -114,11 +114,12 @@ Sunucu o zaman onu ilk başlatan oturumun klasöründe çalışır ve hiçbir ot
 | Seçenek | Etkisi |
 | --- | --- |
 | `--dry-run` | `on`, `off`: ne değişeceğini gösterir, hiçbir şey yazmaz |
+| `--refresh` |  `on`: mevcut paylaşımın yerel kopyasını günceller. Aynı sürümde ayar dosyasını değiştirmeden yeniden kurar. |
 | `--client <claude\|cursor\|codex>` | `on`, `off`: yalnız bu istemcinin ayarları |
 | `--file <yol>` | `on`, `off`: yalnız bu ayar dosyası. Proje dosyalarında `on` için gereklidir |
 | `--any-folder` | `on`, `run`: klasörler arasında paylaşır |
 | `--force` | `on`: durum tuttuğu bilinen sunucuyu da paylaşır |
-| `--env <AD>` | `run`: bu değişkenin değeri farklı olan oturumları ayrı tutar |
+| `--env <AD>` | `on`, `run`: bu değişkenin değeri farklı olan oturumları ayrı tutar |
 
 Bildiği ayar dosyaları: `~/.claude.json` (kullanıcı ve proje bazında), `.mcp.json`, `~/.cursor/mcp.json`, `.cursor/mcp.json` ve `~/.codex/config.toml`. Proje dosyaları bulunduğun klasörde aranır. `CLAUDE_CONFIG_DIR` ve `CODEX_HOME` dikkate alınır. Claude Code eklentisinden gelen sunucular listelenir, ama `on` onları değiştiremez.
 
@@ -156,7 +157,7 @@ Son oturum ayrıldıktan 60 saniye sonra hub sunucuyu kapatır. Kurulacak bir se
 - İstemciye soru soran sunucu (sampling, elicitation), hub sorunun hangi oturumla ilgili olduğunu bilebildiği sürece yanıt alır. Soruya yol açan oturum tam o sırada kapandıysa soru, yanıt bekleyen başka bir oturuma ulaşabilir.
 - Cursor'un `envFile` alanını kullanan girdiler ve bazı seyrek TOML yazımları reddedilir. Bu durumda elle yazacağın satırlar gösterilir.
 - `node`, ajanının kullandığı PATH üzerinde olmalıdır.
-- Güncellemeden sonra bir girdiyi yeni sürüme geçirmek için `off`, ardından `on` çalıştır.
+- Mevcut paylaşımı güncellemek için önce `npx mcp-carpool@latest on docs --refresh --dry-run` çalıştırın. Değişikliği uygulamak için `--dry-run` seçeneğini kaldırın. Bu komut mevcut ayarları ve sunucu argümanlarını korur. Yeni yolu görmek için istemciyi yeniden başlatın. Paylaşım ayarlarını değiştirmek için `off` ve ardından istediğiniz seçeneklerle `on` kullanın.
 
 Her şeyi kaldırmak için paylaşılan her sunucuda `off` çalıştır, oturumlarını kapat ve `~/.mcp-carpool` klasörünü sil.
 

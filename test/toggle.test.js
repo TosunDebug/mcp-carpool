@@ -337,6 +337,18 @@ test('status is read-only and distinguishes installed, older and missing shims',
   assert.ok(inspect({}, 1).every(e => e.state === 'missing'));
   assert.equal(fs.existsSync(manifest), false);
   fs.writeFileSync(manifest, bytes);
+  const access = fs.accessSync;
+  try {
+    fs.accessSync = (file, mode) => {
+      if (file === manifest && mode === fs.constants.R_OK) {
+        throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      }
+      return access(file, mode);
+    };
+    assert.ok(inspect({}, 1).every(e => e.state === 'unreadable'));
+  } finally {
+    fs.accessSync = access;
+  }
   const rows = inspect();
   assert.ok(rows.length > 0);
   assert.ok(rows.every(e => e.state === 'current'));

@@ -104,6 +104,8 @@ Sunucu o zaman onu ilk başlatan oturumun klasöründe çalışır ve hiçbir ot
 
 ## Komutlar
 
+`mcp-carpool status [--client claude|codex|cursor] [--json]` sunucu başlatmadan ve dosya yazmadan yerel kayıtları inceler. Başlatıcı, paket bildirimi ve CLI giriş dosyasının varlığını kontrol eder. Sunucu sağlığını sınamaz. Yapılandırma hatasında, eksik veya erişilemeyen dosyada 1, geçersiz argümanda 2 döner. Paylaşmadan önce sunucu adlarını gözden geçirin.
+
 | Komut | Etkisi |
 | --- | --- |
 | `mcp-carpool` | MCP sunucu kopyalarını, belleklerini ve yaşlarını listeler. Betikler için `--json` |

@@ -19,6 +19,7 @@ function setup(t) {
     [path.join(root, 'package.json'), '{"version":"9.9.9","bin":{"mcp-carpool":"bin/mcp-carpool.js"}}'],
     [path.join(root, 'bin', 'mcp-carpool.js'), ''],
     [path.join(root, 'src', 'a.js'), ''],
+    [path.join(root, 'src', 'cli.js'), ''],
     [path.join(home, '.claude.json'), '\uFEFF' + fixture('claude.json').replace(/\n/g, '\r\n')],
     [path.join(home, '.codex', 'config.toml'), fixture('codex.toml')],
   ]) {
@@ -312,4 +313,63 @@ test('refresh repairs an incomplete installation of the same version without rew
   assert.equal(await on(['ctx', '--refresh'], s.io), 0);
   assert.equal(fs.existsSync(missing), true);
   assert.deepEqual(s.read(s.codex), original);
+});
+
+test('status is read-only and distinguishes installed, older and missing shims', async t => {
+  const { status } = await import('../src/toggle.js');
+  const s = setup(t);
+  const inspect = (extra = {}, code = 0) => {
+    let json = '';
+    const io = { ...s.io, ...extra, stdout: { write: line => { json += line; } } };
+    assert.equal(status(['--client', 'claude', '--json'], io), code);
+    assert.doesNotMatch(json, /SECRET-VALUE|API_KEY|\.claude\.json|context7|npx|home\\/);
+    return JSON.parse(json).entries.filter(e => e.server === 'ctx');
+  };
+  const initial = s.read(s.claude);
+  assert.ok(inspect().every(e => e.state === 'direct'));
+  assert.deepEqual(s.read(s.claude), initial);
+  assert.equal(fs.existsSync(s.installed), false);
+  assert.equal(await on(['ctx'], s.io), 0);
+  const wrapped = s.read(s.claude);
+  const manifest = path.join(s.installed, 'package.json');
+  const bytes = s.read(manifest);
+  fs.unlinkSync(manifest);
+  assert.ok(inspect({}, 1).every(e => e.state === 'missing'));
+  assert.equal(fs.existsSync(manifest), false);
+  fs.writeFileSync(manifest, bytes);
+  const rows = inspect();
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every(e => e.state === 'current'));
+  assert.ok(inspect({ root: undefined }).every(e => e.state === 'other-version'));
+  fs.unlinkSync(path.join(s.installed, 'bin', 'mcp-carpool.js'));
+  assert.ok(inspect({}, 1).every(e => e.state === 'missing'));
+  assert.deepEqual(s.read(s.claude), wrapped);
+  assert.equal(fs.existsSync(path.join(s.installed, 'bin', 'mcp-carpool.js')), false);
+});
+
+test('status refuses ambiguous input and fails visibly on unreadable configurations', async t => {
+  const { status } = await import('../src/toggle.js');
+  const s = setup(t);
+  assert.equal(status(['--client', 'anything'], s.io), 2);
+  assert.equal(status(['--force'], s.io), 2);
+  fs.writeFileSync(s.claude, '{invalid PRIVATE-CONTENT');
+  let result = '';
+  const code = status(['--client', 'claude', '--json'], { ...s.io, stdout: { write: x => { result += x; } } });
+  assert.equal(code, 1);
+  assert.doesNotMatch(result + s.output(), /PRIVATE-CONTENT/);
+  assert.equal(JSON.parse(result).errors.length, 1);
+});
+
+test('status filters TOML and hides commands, URLs, paths and environment values', async t => {
+  const { status } = await import('../src/toggle.js');
+  const s = setup(t);
+  let json = '';
+  const before = s.read(s.codex);
+  assert.equal(status(['--client', 'codex', '--json'], { ...s.io, stdout: { write: x => { json += x; } } }), 0);
+  assert.doesNotMatch(json, /SECRET-VALUE|API_KEY|example.com|q-mcp|context7|npx|config.toml/);
+  const { entries } = JSON.parse(json);
+  assert.ok(entries.every(e => e.client === 'codex'));
+  assert.ok(entries.some(e => e.server === 'remote' && e.state === 'remote'));
+  assert.ok(entries.some(e => e.server === 'ctx' && e.state === 'direct'));
+  assert.deepEqual(s.read(s.codex), before);
 });

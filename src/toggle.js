@@ -282,3 +282,59 @@ async function toggle(mode, argv, io) {
     : 'Applies to agent sessions started from now on; open sessions keep using the shared process.');
   return failed ? 1 : 0;
 }
+
+// Inspect configuration only. Do not stat paths supplied by an arbitrary config:
+// recognize the same per-user installation layout as --refresh first.
+function entryStatus(e, shim) {
+  if (e.url) return 'remote';
+  if (e.problem) return 'manual';
+  if (!isWrapped(e)) return 'direct';
+  const result = decide('on', e, { refresh: true, shim });
+  if (result.refuse) return 'manual';
+  try {
+    const file = e.args.items[0].value;
+    const dir = path.dirname(path.dirname(file));
+    for (const required of [file, path.join(dir, 'package.json'), path.join(dir, 'src', 'cli.js')]) {
+      if (!fs.statSync(required).isFile()) return 'missing';
+    }
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'missing' : 'unreadable';
+  }
+  return result.already ? 'current' : 'other-version';
+}
+
+export function status(argv, io) {
+  let opts;
+  try {
+    opts = parseArgs({ args: argv, options: { client: { type: 'string' }, json: { type: 'boolean' } } }).values;
+    if (opts.client !== undefined && !['claude', 'cursor', 'codex'].includes(opts.client)) throw new Error();
+  } catch {
+    io.stderr.write('usage: mcp-carpool status [--client claude|cursor|codex] [--json]\n');
+    return 2;
+  }
+  const home = io.homedir ?? os.homedir();
+  const { shim } = installation(io, home);
+  const entries = [];
+  const errors = [];
+  const configs = locations({ homedir: home, cwd: io.cwd ?? process.cwd(), env: io.env ?? process.env });
+  for (const loc of configs) {
+    if (opts.client && loc.client !== opts.client) continue;
+    try {
+      const servers = parseEntries(readConfig(loc.file).text, loc.format);
+      for (const e of servers) {
+        const scope = loc.project || e.scope.startsWith('project ') ? 'project' : 'user';
+        const server = SAFE_NAME.test(e.name) && !e.name.includes('/') ? e.name : '[hidden]';
+        entries.push({ client: loc.client, scope, server, state: entryStatus(e, shim) });
+      }
+    } catch {
+      errors.push({ client: loc.client, scope: loc.project ? 'project' : 'user', state: 'config-error' });
+    }
+  }
+  if (opts.json) io.stdout.write(JSON.stringify({ entries, errors }) + '\n');
+  else {
+    for (const e of entries) io.stdout.write(`${e.client} (${e.scope}) ${e.server}: ${e.state}\n`);
+    for (const e of errors) io.stderr.write(`${e.client} (${e.scope}): config-error\n`);
+    if (!entries.length && !errors.length) io.stdout.write('No matching server entries found.\n');
+  }
+  return errors.length || entries.some(e => ['missing', 'unreadable'].includes(e.state)) ? 1 : 0;
+}

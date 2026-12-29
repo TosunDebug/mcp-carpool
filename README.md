@@ -104,6 +104,8 @@ For example, `mcp-carpool on docs --env REGION --env PROFILE` keeps sessions apa
 
 ## Commands
 
+Run `mcp-carpool status [--client claude|codex|cursor] [--json]` to inspect local entries without starting servers or writing files. It checks the shim, manifest and CLI entry file, but does not test server health. Exit 1 means a configuration error or missing or inaccessible files. Exit 2 means invalid arguments. Review server names before sharing output.
+
 | Command | Effect |
 | --- | --- |
 | `mcp-carpool` | List MCP server copies, their memory and age. `--json` for scripts |

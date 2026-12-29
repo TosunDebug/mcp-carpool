@@ -4,6 +4,8 @@ import { run } from './run.js';
 const HELP = `mcp-carpool: share one MCP server process between agent sessions.
 
   mcp-carpool [--json]     show MCP server copies and their memory (read-only)
+  mcp-carpool status [--client claude|cursor|codex] [--json]
+                           check installed sharing entries without starting servers
   mcp-carpool on <server>  route a configured server through the shared process
   mcp-carpool on <server> --refresh  update an existing shim, preserving its flags
   mcp-carpool off <server> put its original command back
@@ -23,6 +25,7 @@ const scan = async (argv) => (await import('./scan.js')).scan(argv, io);
 // Each command takes the remaining arguments and returns (a promise of) the exit code.
 const commands = {
   run,
+  status: async (argv) => (await import('./toggle.js')).status(argv, io),
   on: async (argv) => (await import('./toggle.js')).on(argv, io),
   off: async (argv) => (await import('./toggle.js')).off(argv, io),
   __hub: async ([mode]) => (await import('./hub.js')).main(mode),

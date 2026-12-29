@@ -17,8 +17,20 @@ const real = (e) => (isWrapped(e) ? values(e).slice(values(e).indexOf('--') + 1)
 const id = (e) => `${e.scope}\n${e.name}`;
 
 // What to do with one entry: 'apply', 'already', or a reason to leave it alone.
-function decide(mode, e, force) {
+function decide(mode, e, { force, refresh, shim }) {
   if (e.url) return { refuse: 'it is a remote (url) server, which is not started once per session' };
+  if (refresh) {
+    if (e.problem || !isWrapped(e)) return { refuse: 'refresh only updates existing shared entries' };
+    const old = e.args.items[0].value;
+    // Change only the version component of an installed copy in this home.
+    const version = path.basename(path.dirname(path.dirname(old)));
+    const base = path.dirname(path.dirname(path.dirname(shim)));
+    if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version) ||
+        old !== path.join(base, version, 'bin', path.basename(shim)) || !real(e).length) {
+      return { refuse: 'not a recognized installed copy for this user' };
+    }
+    return old === shim ? { already: true } : { apply: true };
+  }
   if (e.problem) return { manual: e.problem };
   if (isWrapped(e) === (mode === 'on')) return { already: true };
   if (mode === 'on' && !force && keepsState(e.name, identify(real(e)))) {
@@ -33,10 +45,12 @@ function installation(io, home) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const dir = path.join(home, '.mcp-carpool', pkg.version);
   const shim = path.join(dir, typeof pkg.bin === 'string' ? pkg.bin : Object.values(pkg.bin)[0]);
+  let installed = false;
   const install = () => {
-    if (path.resolve(root) === path.resolve(dir)) return;
+    if (installed || path.resolve(root) === path.resolve(dir)) return;
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const part of ['package.json', 'bin', 'src']) fs.cpSync(path.join(root, part), path.join(dir, part), { recursive: true });
+    installed = true;
   };
   return { shim, install };
 }
@@ -63,13 +77,23 @@ function verify(before, after, format, old, expected) {
   if (!same) throw new Error('the edit could not be verified');
 }
 
+function runFlags(e, options) {
+  const names = [...new Set([...e.envNames, ...(options.env ?? [])])];
+  return [...(options['any-folder'] ? ['--any-folder'] : []), ...names.flatMap((n) => ['--env', n])];
+}
+
 function edit(mode, text, format, target, options) {
   const e = parseEntries(text, format).find((x) => id(x) === id(target));
-  if (!e || !decide(mode, e, options.force).apply) return text;
+  if (!e || !decide(mode, e, options).apply) return text;
   let next;
   let expected;
-  if (mode === 'on') {
-    const flags = [...(options['any-folder'] ? ['--any-folder'] : []), ...e.envNames.flatMap((n) => ['--env', n])];
+  if (options.refresh) {
+    const item = e.args.items[0];
+    next = text.slice(0, item.start) + JSON.stringify(options.shim) + text.slice(item.end);
+    expected = values(e);
+    expected[1] = options.shim;
+  } else if (mode === 'on') {
+    const flags = runFlags(e, options);
     const prefix = [options.shim, 'run', ...flags, '--'];
     next = wrap(text, e, prefix, format);
     expected = ['node', ...prefix, ...values(e)];
@@ -113,17 +137,25 @@ async function toggle(mode, argv, io) {
         client: { type: 'string' },
         file: { type: 'string' },
         'dry-run': { type: 'boolean' },
-        ...(mode === 'on' && { force: { type: 'boolean' }, 'any-folder': { type: 'boolean' } }),
+        ...(mode === 'on' && { refresh: { type: 'boolean' }, env: { type: 'string', multiple: true }, force: { type: 'boolean' }, 'any-folder': { type: 'boolean' } }),
       },
     });
   } catch {
     parsed = null;
   }
   if (parsed?.positionals.length !== 1) {
-    complain(`usage: mcp-carpool ${mode} <server> [--client claude|cursor|codex] [--file path] [--dry-run]${mode === 'on' ? ' [--force] [--any-folder]' : ''}`);
+    complain(`usage: mcp-carpool ${mode} <server> [--client claude|cursor|codex] [--file path] [--dry-run]${mode === 'on' ? ' [--force] [--any-folder] [--env NAME]... | --refresh' : ''}`);
     return 2;
   }
   const { values: options, positionals: [wanted] } = parsed;
+  if (options.refresh && (options.force || options['any-folder'] || options.env)) {
+    complain('--refresh preserves existing options. Do not combine it with --env, --force or --any-folder.');
+    return 2;
+  }
+  if (options.env?.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
+    complain('Expected --env NAME (a variable name, never a value).');
+    return 2;
+  }
   const home = io.homedir ?? os.homedir();
   const cwd = io.cwd ?? process.cwd();
   let failed = false;
@@ -154,15 +186,16 @@ async function toggle(mode, argv, io) {
 
   // A project file is changed only when --file names it.
   const shared = mode === 'on' && !options.file
-    ? matches.filter((e) => e.location.project && (({ apply, manual }) => apply || manual)(decide(mode, e, options.force)))
+    ? matches.filter((e) => e.location.project && (({ apply, manual }) => apply || manual)(decide(mode, e, options)))
     : [];
   matches = matches.filter((e) => !shared.includes(e));
   if (shared.length && !matches.length) failed = true;
   for (const e of shared) {
     complain(`${matches.length ? 'Skipped' : 'Refused'}: ${label(e)}: the file is shared with your team, and "on" would write a path that only works on this computer.`);
-    const flags = `${options.force ? ' --force' : ''}${options['any-folder'] ? ' --any-folder' : ''}`;
+    const flags = options.refresh ? ' --refresh' : `${options.force ? ' --force' : ''}${options['any-folder'] ? ' --any-folder' : ''}`;
+    const envFlags = (options.env ?? []).map((name) => ` --env ${name}`).join('');
     complain(SAFE_NAME.test(e.name)
-      ? `  To change it anyway: npx mcp-carpool@${VERSION} on ${e.name} --file ${relative(e)}${flags}`
+      ? `  To change it anyway: npx mcp-carpool@${VERSION} on ${e.name} --file ${relative(e)}${flags}${envFlags}`
       : `  To change it anyway, add --file ${relative(e)} to your command.`);
   }
 
@@ -170,9 +203,26 @@ async function toggle(mode, argv, io) {
 
   const files = new Map();
   for (const e of matches) {
-    const d = decide(mode, e, options.force);
+    const d = decide(mode, e, options);
+    if (d.already && options.refresh) {
+      // A config can still point to this version after its local copy was removed.
+      try {
+        if (!options['dry-run']) options.install();
+        say(`${options['dry-run'] ? 'Would reinstall' : 'Reinstalled'}: ${label(e)} (same version, config unchanged)`);
+      } catch (error) {
+        failed = true;
+        complain(`Failed to reinstall the local copy: ${error.code ?? 'copy failed'}.`);
+      }
+      continue;
+    }
     if (d.already) {
-      const anyFolder = mode === 'on' && values(e).slice(0, values(e).indexOf('--')).includes('--any-folder');
+      const flags = mode === 'on' ? values(e).slice(2, values(e).indexOf('--')) : [];
+      const anyFolder = flags.includes('--any-folder');
+      if (options.env?.some((name) => !flags.some((arg, i) => arg === '--env' && flags[i + 1] === name))) {
+        complain(`Already on without --env for a requested name: ${label(e)}. Run "off" first, then "on" with all desired flags.`);
+        failed = true;
+        continue;
+      }
       if (options['any-folder'] && !anyFolder) {
         failed = true;
         complain(`Already on without --any-folder: ${label(e)}. Run "off" first, then "on" with --any-folder.`);
@@ -184,7 +234,7 @@ async function toggle(mode, argv, io) {
       if (d.refuse) complain(`Refused: ${label(e)}: ${d.refuse}.`);
       else {
         complain(`Not touched: ${label(e)}: ${d.manual}. Edit it by hand:`);
-        const flags = [...(options['any-folder'] ? ['--any-folder'] : []), ...e.envNames.flatMap((n) => ['--env', n])]
+        const flags = runFlags(e, options)
           .map((f) => `${JSON.stringify(f)}, `).join('');
         if (mode === 'off') complain('  set command and args back to what follows "--" in args');
         else {
@@ -220,7 +270,9 @@ async function toggle(mode, argv, io) {
         continue;
       }
       changed = true;
-      say(`${options['dry-run'] ? `Would turn ${mode}` : `Turned ${mode}`}: ${label(e)}`);
+      const action = options.refresh ? 'refresh' : `turn ${mode}`;
+      const doneText = options.refresh ? 'Refreshed' : `Turned ${mode}`;
+      say(`${options['dry-run'] ? `Would ${action}` : doneText}: ${label(e)}`);
       if (mode === 'on' && e.location.project && !options['dry-run']) commitWarning(e);
     }
   }

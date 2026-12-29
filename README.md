@@ -100,7 +100,7 @@ If the server is already shared, run `off` first.
 
 The server then runs in the folder of the session that started it, and it is not told about any session's workspace folders.
 
-Variables that are not listed under `env` come from the session that started the server first.
+For example, `mcp-carpool on docs --env REGION --env PROFILE` keeps sessions apart if either inherited value differs, even if the config lists neither variable. Pass names only. Never put values on the command line. If sharing is already on, run `off` first and enable it again with all desired options. Other unlisted variables come from the first session.
 
 ## Commands
 
@@ -114,11 +114,12 @@ Variables that are not listed under `env` come from the session that started the
 | Option | Effect |
 | --- | --- |
 | `--dry-run` | `on`, `off`: show what would change, write nothing |
+| `--refresh` | `on`: update an existing shared entry. For the same version, reinstall the local copy without rewriting the config. |
 | `--client <claude\|cursor\|codex>` | `on`, `off`: only this client's config |
 | `--file <path>` | `on`, `off`: only this config file. `on` needs it for project files |
 | `--any-folder` | `on`, `run`: share across folders |
 | `--force` | `on`: share a server that is known to keep state |
-| `--env <NAME>` | `run`: keep sessions with different values of this variable apart |
+| `--env <NAME>` | `on`, `run`: keep sessions with different values of this variable apart |
 
 Config files it knows: `~/.claude.json` (user and per project), `.mcp.json`, `~/.cursor/mcp.json`, `.cursor/mcp.json` and `~/.codex/config.toml`. The project files are looked for in the current folder. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honored. Servers that come from a Claude Code plugin are listed, but `on` cannot change them.
 
@@ -156,7 +157,7 @@ It handles MCP versions with the `initialize` handshake and version 2026-07-28, 
 - A server that asks the client something (sampling, elicitation) gets an answer only while the hub can tell which session it is about. If the session that caused the question has just closed, the question can reach another session that is waiting for an answer.
 - Entries that use Cursor's `envFile` are refused, and so are some less common TOML forms. You then see the lines to write yourself.
 - `node` must be on the PATH your agent uses.
-- After an update, run `off` and `on` again to move an entry to the new version.
+- Preview a version update with `npx mcp-carpool@latest on docs --refresh --dry-run`. Omit `--dry-run` to apply. Refresh keeps all flags and server arguments. Restart the client to use the new path. To change flags, use `off` then `on` with the desired options.
 
 To remove everything, run `off` for each shared server, close your sessions and delete `~/.mcp-carpool`.
 

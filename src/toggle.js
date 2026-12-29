@@ -296,6 +296,7 @@ function entryStatus(e, shim) {
     const dir = path.dirname(path.dirname(file));
     for (const required of [file, path.join(dir, 'package.json'), path.join(dir, 'src', 'cli.js')]) {
       if (!fs.statSync(required).isFile()) return 'missing';
+      fs.accessSync(required, fs.constants.R_OK);
     }
   } catch (error) {
     return ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'missing' : 'unreadable';

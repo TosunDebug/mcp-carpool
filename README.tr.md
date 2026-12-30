@@ -171,6 +171,10 @@ Her şeyi kaldırmak için paylaşılan her sunucuda `off` çalıştır, oturuml
 
 Bunlardan kod alınmadı.
 
+## Ücretli tamamlayıcı
+
+[MCP Diff](https://tools.webboss.com.tr/tr/tools/mcp-diff) bu projeden ayrı, ücretli bir üründür. İki tools/list çıktısını veya 20 cihazın MCP ayarını karşılaştır. Satış henüz açılmadı. Bu depo ücretsiz ve MIT lisanslı kalır.
+
 ## Lisans
 
 [MIT](LICENSE)

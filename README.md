@@ -171,6 +171,10 @@ To remove everything, run `off` for each shared server, close your sessions and 
 
 No code was taken from them.
 
+## Paid companion
+
+[MCP Diff](https://tools.webboss.com.tr/tools/mcp-diff) is a separate paid product. Compare two tools/list outputs or the MCP configs of 20 devices. Sales are not open yet. This repository stays free under the MIT license.
+
 ## License
 
 [MIT](LICENSE)
